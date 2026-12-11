@@ -50,7 +50,7 @@ class AppConfig {
       String.fromEnvironment('APP_CHANNEL', defaultValue: '');
 
   /// Where releases are published; the same repository hosts the web client.
-  static const String updateRepo = 'sofikuw/Reve';
+  static const String updateRepo = 'peakism-co/Reve';
 
   /// Where device-flow calls should go: null means "talk to github.com".
   static String? get deviceFlowBackend => kIsWeb ? oauthBackend : null;

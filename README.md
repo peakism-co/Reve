@@ -111,13 +111,11 @@ the 192 px PNG as its brand mark and the 32 px one as its favicon, so
 
 1. Push this repo to GitHub.
 2. **Settings → Pages → Source: Deploy from a branch → `main` / `/ (root)`**.
-3. Visit `https://<user>.github.io/reve/` (this repo already serves
-   `https://sofikuw.is-not-a.dev/Reve/`).
+3. Visit `https://<user>.github.io/Reve/`.
 
 `.nojekyll` is already present so no files get filtered.
 
-Live now: <https://sofikuw.is-not-a.dev/Reve/> and
-<https://sofikuw.github.io/Reve/>.
+Live now: <https://peakism-co.github.io/Reve/>.
 
 ### Host on Vercel (web app + OAuth broker)
 
