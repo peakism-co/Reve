@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Peakism
+// SPDX-License-Identifier: GPL-3.0-only
+
 /// A deleted item kept just long enough to be restored. Committed files rely
 /// on their blob sha; release assets keep the asset id so they are not
 /// destroyed until the trash is emptied.

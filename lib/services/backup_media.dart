@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Peakism
+// SPDX-License-Identifier: GPL-3.0-only
+
 /// One photo or video candidate for automatic backup. Platform-neutral so it
 /// can cross the conditional-export boundary.
 class BackupMedia {

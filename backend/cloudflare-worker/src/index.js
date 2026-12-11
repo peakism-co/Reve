@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Peakism
+// SPDX-License-Identifier: GPL-3.0-only
+
 /**
  * reve OAuth broker — Cloudflare Worker.
  *
@@ -16,7 +19,7 @@
  *
  * Register  https://<worker-host>/api/oauth  as the OAuth App callback URL.
  *
- * Copyright (C) 2026  reve contributors — GPL-3.0-or-later
+ * Copyright (C) 2026  Peakism — GPL-3.0-only
  */
 
 const GH_AUTHORIZE = 'https://github.com/login/oauth/authorize';

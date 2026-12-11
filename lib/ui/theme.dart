@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Peakism
+// SPDX-License-Identifier: GPL-3.0-only
+
 import 'package:flutter/material.dart';
 
 /// The colours, radii and type of the web client, in one place, so the app and

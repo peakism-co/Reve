@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Peakism
+// SPDX-License-Identifier: GPL-3.0-only
+
 /// Client-side encryption for files stored under the Vault folder.
 /// The web build has no secure keystore, so it gets a throwing stub.
 library;

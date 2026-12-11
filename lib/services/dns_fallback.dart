@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Peakism
+// SPDX-License-Identifier: GPL-3.0-only
+
 /// Retries a failed DNS lookup through a public DNS-over-HTTPS resolver.
 ///
 /// Some phones return `Failed host lookup: api.github.com` for every GitHub

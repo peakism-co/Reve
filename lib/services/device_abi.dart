@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Peakism
+// SPDX-License-Identifier: GPL-3.0-only
+
 /// The phone's CPU ABI, used to pick the right split APK. Web has no ABI.
 library;
 

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Peakism
+// SPDX-License-Identifier: GPL-3.0-only
+
 /**
  * reve OAuth broker — Vercel serverless function.
  *
@@ -26,7 +29,7 @@
  *   GITHUB_CLIENT_SECRET  required
  *   ALLOWED_ORIGINS       optional, comma separated. Defaults to '*'.
  *
- * Copyright (C) 2026  reve contributors — GPL-3.0-or-later
+ * Copyright (C) 2026  Peakism — GPL-3.0-only
  */
 
 const GH_AUTHORIZE = 'https://github.com/login/oauth/authorize';

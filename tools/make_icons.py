@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Peakism
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Builds every icon from one artwork file.
 
 `assets/logo.png` is the single source of truth — drop the artwork there and

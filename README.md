@@ -457,11 +457,16 @@ web/                              Flutter web shell (index.html, manifest)
 
 ## License
 
-Copyright (C) 2026 Peakism. All rights reserved.
+Copyright (C) 2026 Peakism.
 
-Released under the **Peakism Proprietary License 1.0** — see [LICENSE](LICENSE).
-Evaluating, reading and referencing the source is allowed; reuse, redistribution
-and deployment are not, without written permission.
+Reve is free software: you can redistribute it and/or modify it under the terms
+of the **GNU General Public License, version 3** as published by the Free
+Software Foundation — see [LICENSE](LICENSE).
 
-Releases published before this change remain available under the GPL-3.0 they
-shipped with.
+Reve is distributed in the hope that it will be useful, but **without any
+warranty**; without even the implied warranty of merchantability or fitness for
+a particular purpose.
+
+Reve was briefly offered under the Peakism Proprietary License 1.0 between
+November 2026 and this release. Copies published under that licence, and copies
+published under the GPL-3.0 before it, keep the rights they were given.
