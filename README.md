@@ -466,7 +466,3 @@ Software Foundation — see [LICENSE](LICENSE).
 Reve is distributed in the hope that it will be useful, but **without any
 warranty**; without even the implied warranty of merchantability or fitness for
 a particular purpose.
-
-Reve was briefly offered under the Peakism Proprietary License 1.0 between
-November 2026 and this release. Copies published under that licence, and copies
-published under the GPL-3.0 before it, keep the rights they were given.
