@@ -6,6 +6,10 @@
 <html lang="en" data-theme="auto">
 <head>
 <meta charset="UTF-8">
+<!-- Strict CSP: only the one inline script (by SHA-256 hash) may run.
+     If the script below changes, run `python3 tools/update_csp_hash.py`
+     to put the new hash into this policy. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-jkgoU/wCc4a8qU7nlvFqGaVtrYZlxjyjOeiAgYDyiT0='; style-src 'unsafe-inline'; img-src 'self' blob: data: https://github.com https://*.githubusercontent.com; media-src blob: https://github.com https://*.githubusercontent.com; font-src blob: data:; frame-src blob:; connect-src https:; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>reve — GitHub as cloud storage</title>
 <meta name="description" content="Turn your GitHub repositories into personal cloud storage. Multi-account OAuth sign-in, MiXplorer-style file manager, Material 3 design.">
@@ -537,7 +541,7 @@ dialog.wide .dialog-card { height: 86dvh; }
 
 <div class="shell">
   <header class="app-bar">
-    <button class="icon-btn" id="menuBtn" aria-label="Open repositories" onclick="toggleNav()">
+    <button class="icon-btn" id="menuBtn" aria-label="Open repositories" data-act="toggleNav">
       <svg class="i"><use href="#i-menu"/></svg>
     </button>
     <div class="brand">
@@ -545,7 +549,7 @@ dialog.wide .dialog-card { height: 86dvh; }
       <span>reve</span>
     </div>
     <div class="spacer"></div>
-    <button class="account-chip" id="accountChip" onclick="openAccounts()" title="Manage GitHub accounts">
+    <button class="account-chip" id="accountChip" data-act="openAccounts" title="Manage GitHub accounts">
       <span class="avatar avatar-text" id="chipAvatar">?</span>
       <span class="who">
         <b id="chipName">No account</b>
@@ -553,36 +557,36 @@ dialog.wide .dialog-card { height: 86dvh; }
       </span>
       <svg class="i i-16 chev"><use href="#i-chevron-down"/></svg>
     </button>
-    <button class="icon-btn" id="themeBtn" aria-label="Toggle theme" onclick="cycleTheme()">
+    <button class="icon-btn" id="themeBtn" aria-label="Toggle theme" data-act="cycleTheme">
       <svg class="i"><use href="#i-sun"/></svg>
     </button>
-    <button class="icon-btn" aria-label="Settings" onclick="openConfig()" title="OAuth backend settings">
+    <button class="icon-btn" aria-label="Settings" data-act="openConfig" title="OAuth backend settings">
       <svg class="i"><use href="#i-info"/></svg>
     </button>
   </header>
 
   <div class="workspace">
-    <div class="sidebar-scrim" onclick="toggleNav(false)"></div>
+    <div class="sidebar-scrim" data-act="closeNav"></div>
     <aside class="sidebar" id="sidebar" aria-label="Repositories">
       <div class="sidebar-head">
         <h2>Repositories</h2>
-        <button class="icon-btn" style="width:32px;height:32px" title="New repository" onclick="openNewRepo()">
+        <button class="icon-btn" style="width:32px;height:32px" title="New repository" data-act="openNewRepo">
           <svg class="i i-16"><use href="#i-plus"/></svg>
         </button>
-        <button class="icon-btn" style="width:32px;height:32px" title="Refresh repositories" onclick="loadRepos()">
+        <button class="icon-btn" style="width:32px;height:32px" title="Refresh repositories" data-act="loadRepos">
           <svg class="i i-16"><use href="#i-refresh"/></svg>
         </button>
       </div>
       <div class="search-wrap">
         <svg class="i i-18"><use href="#i-search"/></svg>
-        <input class="input" id="repoFilter" placeholder="Filter repositories" aria-label="Filter repositories" oninput="renderRepos()">
+        <input class="input" id="repoFilter" placeholder="Filter repositories" aria-label="Filter repositories">
       </div>
       <div class="repo-list" id="repoList"></div>
       <div class="sidebar-foot">
-        <button class="btn tonal small" style="flex:1" onclick="openAccounts()">
+        <button class="btn tonal small" style="flex:1" data-act="openAccounts">
           <svg class="i i-16"><use href="#i-users"/></svg> Accounts
         </button>
-        <button class="btn outlined small" onclick="openNewRepo()">
+        <button class="btn outlined small" data-act="openNewRepo">
           <svg class="i i-16"><use href="#i-plus"/></svg> Repo
         </button>
       </div>
@@ -592,17 +596,17 @@ dialog.wide .dialog-card { height: 86dvh; }
       <div class="toolbar">
         <div class="crumbs" id="crumbs" aria-label="Current path"></div>
         <div class="toolbar-actions">
-          <button class="icon-btn" id="autoSortBtn" title="Auto-sort uploads" onclick="toggleAutoSort()">
+          <button class="icon-btn" id="autoSortBtn" title="Auto-sort uploads" data-act="toggleAutoSort">
             <svg class="i"><use href="#i-sort"/></svg>
           </button>
-          <button class="icon-btn" id="viewBtn" title="Toggle grid view" onclick="toggleView()">
+          <button class="icon-btn" id="viewBtn" title="Toggle grid view" data-act="toggleView">
             <svg class="i"><use href="#i-grid"/></svg>
           </button>
           <div class="divider-v"></div>
-          <button class="btn tonal small" onclick="openNewFolder()" id="folderBtn">
+          <button class="btn tonal small" data-act="openNewFolder" id="folderBtn">
             <svg class="i i-16"><use href="#i-folder-plus"/></svg> <span class="label">Folder</span>
           </button>
-          <button class="btn filled small" onclick="pickFiles()" id="uploadBtn">
+          <button class="btn filled small" data-act="pickFiles" id="uploadBtn">
             <svg class="i i-16"><use href="#i-upload"/></svg> <span class="label">Upload</span>
           </button>
         </div>
@@ -623,7 +627,7 @@ dialog.wide .dialog-card { height: 86dvh; }
   </div>
 </div>
 
-<button class="fab" title="Upload files" aria-label="Upload files" onclick="pickFiles()">
+<button class="fab" title="Upload files" aria-label="Upload files" data-act="pickFiles">
   <svg class="i"><use href="#i-upload"/></svg>
 </button>
 <input type="file" id="fileInput" multiple class="hidden">
@@ -633,7 +637,7 @@ dialog.wide .dialog-card { height: 86dvh; }
   <div class="dialog-card">
     <div class="dialog-head">
       <h2>GitHub accounts</h2>
-      <button class="icon-btn" onclick="closeDialog('accountsDialog')" aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button>
+      <button class="icon-btn" data-act="closeDialog" data-dialog="accountsDialog" aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button>
     </div>
     <div class="dialog-body">
       <p style="margin:0 0 12px;font-size:12.5px;color:var(--on-surface-variant)">
@@ -644,16 +648,16 @@ dialog.wide .dialog-card { height: 86dvh; }
       <div id="oauthPane">
         <div class="field">
           <label for="patInput">Personal access token</label>
-          <input class="input" id="patInput" type="password" placeholder="ghp_… or github_pat_…" autocomplete="off" onkeydown="if(event.key==='Enter')usePatToken()">
+          <input class="input" id="patInput" type="password" placeholder="ghp_… or github_pat_…" autocomplete="off">
           <div class="help">Classic token with the <b>repo</b> scope, or a fine-grained token with Contents: read and write. It stays in this browser.</div>
         </div>
-        <button class="btn filled" style="width:100%;margin-bottom:8px" onclick="usePatToken()">
+        <button class="btn filled" style="width:100%;margin-bottom:8px" data-act="usePatToken">
           <svg class="i i-18"><use href="#i-check"/></svg> Use token
         </button>
         <div class="help" style="margin-bottom:14px">
           <a href="https://github.com/settings/tokens/new?scopes=repo&amp;description=reve" target="_blank" rel="noopener">Create a token on GitHub</a>
         </div>
-        <button class="btn tonal" style="width:100%;margin-bottom:8px" onclick="startDeviceFlow()">
+        <button class="btn tonal" style="width:100%;margin-bottom:8px" data-act="startDeviceFlow">
           <svg class="i i-18"><use href="#i-login"/></svg> Sign in with GitHub
         </button>
         <div class="help" style="margin-bottom:12px">
@@ -668,17 +672,17 @@ dialog.wide .dialog-card { height: 86dvh; }
             <a class="btn tonal small" style="flex:1" href="https://github.com/login/device" target="_blank" rel="noopener">
               <svg class="i i-16"><use href="#i-external"/></svg> Open GitHub
             </a>
-            <button class="btn tonal small" style="flex:1" onclick="copyDeviceCode()">
+            <button class="btn tonal small" style="flex:1" data-act="copyDeviceCode">
               <svg class="i i-16"><use href="#i-copy"/></svg> Copy code
             </button>
-            <button class="btn text small" onclick="stopDeviceFlow(true)">Cancel</button>
+            <button class="btn text small" data-act="stopDeviceFlow">Cancel</button>
           </div>
           <div class="help" id="deviceStatus">Waiting for authorization…</div>
         </div>
       </div>
     </div>
     <div class="dialog-actions">
-      <button class="btn text" onclick="closeDialog('accountsDialog')">Close</button>
+      <button class="btn text" data-act="closeDialog" data-dialog="accountsDialog">Close</button>
     </div>
   </div>
 </dialog>
@@ -691,7 +695,7 @@ dialog.wide .dialog-card { height: 86dvh; }
         <h2 id="promptTitle">New folder</h2>
         <p id="promptSub"></p>
       </div>
-      <button class="icon-btn" onclick="closeDialog('promptDialog')" aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button>
+      <button class="icon-btn" data-act="closeDialog" data-dialog="promptDialog" aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button>
     </div>
     <div class="dialog-body">
       <div class="field" id="promptField1">
@@ -711,7 +715,7 @@ dialog.wide .dialog-card { height: 86dvh; }
       </div>
     </div>
     <div class="dialog-actions">
-      <button class="btn text" onclick="closeDialog('promptDialog')">Cancel</button>
+      <button class="btn text" data-act="closeDialog" data-dialog="promptDialog">Cancel</button>
       <button class="btn filled" id="promptConfirm">Create</button>
     </div>
   </div>
@@ -725,7 +729,7 @@ dialog.wide .dialog-card { height: 86dvh; }
         <h2>OAuth backend</h2>
         <p>OAuth needs a tiny server: GitHub requires the client secret for the popup flow, and it blocks browser CORS for the device-code flow. Defaults to the project's worker, https://reve-oauth.sofikuw.workers.dev; point it elsewhere to self-host.</p>
       </div>
-      <button class="icon-btn" onclick="closeDialog('configDialog')" aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button>
+      <button class="icon-btn" data-act="closeDialog" data-dialog="configDialog" aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button>
     </div>
     <div class="dialog-body">
       <div class="field">
@@ -739,8 +743,8 @@ dialog.wide .dialog-card { height: 86dvh; }
       </div>
     </div>
     <div class="dialog-actions">
-      <button class="btn text" onclick="closeDialog('configDialog')">Cancel</button>
-      <button class="btn filled" onclick="saveConfig()">Save</button>
+      <button class="btn text" data-act="closeDialog" data-dialog="configDialog">Cancel</button>
+      <button class="btn filled" data-act="saveConfig">Save</button>
     </div>
   </div>
 </dialog>
@@ -753,19 +757,19 @@ dialog.wide .dialog-card { height: 86dvh; }
       <a class="btn tonal small" id="previewDownload" download target="_blank" rel="noopener">
         <svg class="i i-16"><use href="#i-download"/></svg> Download
       </a>
-      <button class="icon-btn" onclick="closePreview()" aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button>
+      <button class="icon-btn" data-act="closePreview" aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button>
     </div>
     <div class="pv-toolbar">
-      <button class="icon-btn" id="pvPrev" onclick="stepPreview(-1)" aria-label="Previous file" title="Previous (←)"><svg class="i i-18"><use href="#i-chevron-left"/></svg></button>
-      <button class="icon-btn" id="pvNext" onclick="stepPreview(1)" aria-label="Next file" title="Next (→)"><svg class="i i-18"><use href="#i-chevron-right"/></svg></button>
+      <button class="icon-btn" id="pvPrev" data-act="stepPreview" data-delta="-1" aria-label="Previous file" title="Previous (←)"><svg class="i i-18"><use href="#i-chevron-left"/></svg></button>
+      <button class="icon-btn" id="pvNext" data-act="stepPreview" data-delta="1" aria-label="Next file" title="Next (→)"><svg class="i i-18"><use href="#i-chevron-right"/></svg></button>
       <span class="pv-counter" id="pvCounter"></span>
       <span class="sep"></span>
-      <button class="icon-btn" id="pvZoomOut" onclick="zoomBy(0.8)" aria-label="Zoom out" title="Zoom out (−)">−</button>
-      <button class="icon-btn" id="pvZoomIn" onclick="zoomBy(1.25)" aria-label="Zoom in" title="Zoom in (+)">+</button>
-      <button class="icon-btn" id="pvReset" onclick="resetView()" aria-label="Reset view" title="Reset (0)"><svg class="i i-18"><use href="#i-refresh"/></svg></button>
-      <button class="icon-btn" id="pvRotate" onclick="rotateView()" aria-label="Rotate" title="Rotate (r)">⟳</button>
-      <button class="icon-btn hidden" id="pvWrap" onclick="toggleWrap()" aria-label="Toggle wrapping" title="Wrap lines"><svg class="i i-18"><use href="#i-menu"/></svg></button>
-      <button class="icon-btn hidden" id="pvCopy" onclick="copyPreviewPath()" aria-label="Copy path" title="Copy path"><svg class="i i-18"><use href="#i-copy"/></svg></button>
+      <button class="icon-btn" id="pvZoomOut" data-act="zoomBy" data-factor="0.8" aria-label="Zoom out" title="Zoom out (−)">−</button>
+      <button class="icon-btn" id="pvZoomIn" data-act="zoomBy" data-factor="1.25" aria-label="Zoom in" title="Zoom in (+)">+</button>
+      <button class="icon-btn" id="pvReset" data-act="resetView" aria-label="Reset view" title="Reset (0)"><svg class="i i-18"><use href="#i-refresh"/></svg></button>
+      <button class="icon-btn" id="pvRotate" data-act="rotateView" aria-label="Rotate" title="Rotate (r)">⟳</button>
+      <button class="icon-btn hidden" id="pvWrap" data-act="toggleWrap" aria-label="Toggle wrapping" title="Wrap lines"><svg class="i i-18"><use href="#i-menu"/></svg></button>
+      <button class="icon-btn hidden" id="pvCopy" data-act="copyPreviewPath" aria-label="Copy path" title="Copy path"><svg class="i i-18"><use href="#i-copy"/></svg></button>
       <a class="icon-btn" id="pvOpen" target="_blank" rel="noopener" aria-label="Open on GitHub" title="Open on GitHub"><svg class="i i-18"><use href="#i-external"/></svg></a>
       <span class="pv-meta" id="pvInfo"></span>
     </div>
@@ -775,7 +779,7 @@ dialog.wide .dialog-card { height: 86dvh; }
 
 <div class="snackbar" id="snackbar"></div>
 
-<script>
+<script id="app">
 "use strict";
 /* ============================================================
    State + storage
@@ -1068,10 +1072,15 @@ function paintAccountChip() {
   $('chipSub').textContent = '@' + a.login;
 }
 
+function safeImageUrl(url) {
+  return typeof url === 'string' && /^https:\/\//i.test(url) ? url : '';
+}
+
 function paintAvatar(el, account) {
-  if (account.avatar) {
+  const avatar = safeImageUrl(account.avatar);
+  if (avatar) {
     el.textContent = '';
-    el.style.backgroundImage = `url("${account.avatar}")`;
+    el.style.backgroundImage = `url("${avatar}")`;
     el.style.backgroundSize = 'cover';
     el.style.backgroundPosition = 'center';
   } else {
@@ -1296,8 +1305,8 @@ function renderAccounts() {
       </span>
       ${a.id === S.activeId
         ? `<span class="badge">Active</span>`
-        : `<button class="btn text small" onclick="switchAccount('${esc(a.id)}')">Use</button>`}
-      <button class="icon-btn" style="width:34px;height:34px" title="Remove account" onclick="removeAccount('${esc(a.id)}')">
+        : `<button class="btn text small" data-act="switchAccount" data-id="${esc(a.id)}">Use</button>`}
+      <button class="icon-btn" style="width:34px;height:34px" title="Remove account" data-act="removeAccount" data-id="${esc(a.id)}">
         ${icon('trash', 'i-16')}
       </button>
     </div>`).join('');
@@ -1402,7 +1411,7 @@ function renderRepos() {
     return;
   }
   el.innerHTML = list.map((r) => `
-    <button class="repo-item ${S.repo && r.id === S.repo.id ? 'selected' : ''}" onclick="selectRepoById(${r.id})" title="${esc(r.full_name)}">
+    <button class="repo-item ${S.repo && r.id === S.repo.id ? 'selected' : ''}" data-act="selectRepo" data-id="${esc(String(r.id))}" title="${esc(r.full_name)}">
       <span class="tile-icon ${r.private ? '' : ''}" style="width:32px;height:32px;border-radius:9px">
         ${icon('repo', 'i-16')}
       </span>
@@ -1622,18 +1631,18 @@ function renderCrumbs() {
   }
   const parts = S.path ? S.path.split('/') : [];
   let acc = '';
-  let html = `<button class="crumb" onclick="navigate('')" title="Repository root">${icon('home', 'i-16')} ${esc(S.repo.name)}</button>`;
+  let html = `<button class="crumb" data-act="navigate" data-path="" title="Repository root">${icon('home', 'i-16')} ${esc(S.repo.name)}</button>`;
   parts.forEach((part, i) => {
     acc = acc ? acc + '/' + part : part;
     const isLast = i === parts.length - 1;
     html += `<span class="crumb-sep">${icon('chevron-right', 'i-16')}</span>`;
-    html += `<button class="crumb ${isLast ? 'current' : ''}" onclick="navigate('${esc(acc).replace(/'/g, "\\'")}')">${esc(part)}</button>`;
+    html += `<button class="crumb ${isLast ? 'current' : ''}" data-act="navigate" data-path="${esc(acc)}">${esc(part)}</button>`;
   });
   html += `<span style="flex:1"></span>`;
   if (S.path) {
-    html += `<button class="crumb" onclick="goUp()" title="Up one level">${icon('up', 'i-16')}</button>`;
+    html += `<button class="crumb" data-act="goUp" title="Up one level">${icon('up', 'i-16')}</button>`;
   }
-  html += `<button class="crumb" onclick="loadEntries()" title="Refresh">${icon('refresh', 'i-16')}</button>`;
+  html += `<button class="crumb" data-act="loadEntries" title="Refresh">${icon('refresh', 'i-16')}</button>`;
   el.innerHTML = html;
   el.scrollLeft = el.scrollWidth;
 }
@@ -1649,7 +1658,7 @@ function renderEntries(opts = {}) {
         <div class="big">${icon('logo', 'i-64')}</div>
         <h3>Turn GitHub into your drive</h3>
         <p>Connect one or more GitHub accounts with OAuth, pick a repository, and start uploading. Nothing passes through a third-party server.</p>
-        <button class="btn filled" style="margin-top:8px" onclick="openAccounts()">${icon('login', 'i-18')} Connect GitHub account</button>
+        <button class="btn filled" style="margin-top:8px" data-act="openAccounts">${icon('login', 'i-18')} Connect GitHub account</button>
       </div>`;
     $('countText').textContent = '';
     return;
@@ -1661,7 +1670,7 @@ function renderEntries(opts = {}) {
         <div class="big">${icon('repo', 'i-40')}</div>
         <h3>Pick a repository</h3>
         <p>Choose a storage repository from the sidebar. Files live as ordinary commits, so you can browse them on GitHub too.</p>
-        <button class="btn tonal" style="margin-top:8px" onclick="openNewRepo()">${icon('plus', 'i-18')} Create storage repository</button>
+        <button class="btn tonal" style="margin-top:8px" data-act="openNewRepo">${icon('plus', 'i-18')} Create storage repository</button>
       </div>`;
     $('countText').textContent = '';
     return;
@@ -1682,7 +1691,7 @@ function renderEntries(opts = {}) {
         <div class="big">${icon('folder', 'i-40')}</div>
         <h3>This folder is empty</h3>
         <p>Drop files anywhere on this page, or use the upload button. With auto-sort on, files are filed into <code>images/</code>, <code>documents/</code>, <code>media/</code> and friends.</p>
-        <button class="btn filled" style="margin-top:8px" onclick="pickFiles()">${icon('upload', 'i-18')} Upload files</button>
+        <button class="btn filled" style="margin-top:8px" data-act="pickFiles">${icon('upload', 'i-18')} Upload files</button>
       </div>`;
     $('countText').textContent = '0 items';
     return;
@@ -1710,16 +1719,16 @@ function listRow(e) {
   const sub = isDir ? 'Folder' : (kind === 'file' ? extOf(e.name).toUpperCase() || 'File' : kind.toUpperCase());
   return `
     <div class="row" data-path="${esc(e.path)}">
-      <div class="name"${isDir ? ` onpointerenter="prefetchFolder('${esc(e.path).replace(/'/g, "\\'")}')"` : ''} onclick="activate('${esc(e.path).replace(/'/g, "\\'")}', ${isDir})" style="cursor:pointer">
+      <div class="name"${isDir ? ` data-prefetch="${esc(e.path)}"` : ''} data-act="activate" data-path="${esc(e.path)}" data-dir="${isDir}" style="cursor:pointer">
         <span class="tile-icon ${cls}">${icon(KIND_ICON[kind])}</span>
         <span class="label"><b>${esc(e.name)}</b><small>${esc(e.path)}</small></span>
       </div>
       <div class="size">${isDir ? '—' : fmtSize(e.size)}</div>
       <div class="kind">${esc(sub)}</div>
       <div class="acts">
-        ${isDir ? '' : `<button class="icon-btn" style="width:34px;height:34px" title="Preview" onclick="preview('${esc(e.path).replace(/'/g, "\\'")}', '${esc(e.name).replace(/'/g, "\\'")}')">${icon('eye', 'i-16')}</button>
-        <button class="icon-btn" style="width:34px;height:34px" title="Download" onclick="downloadEntry('${esc(e.path).replace(/'/g, "\\'")}')">${icon('download', 'i-16')}</button>`}
-        <button class="icon-btn" style="width:34px;height:34px" title="More" onclick="entryMenu('${esc(e.path).replace(/'/g, "\\'")}', ${isDir}, '${esc(e.name).replace(/'/g, "\\'")}', event)">${icon('more', 'i-16')}</button>
+        ${isDir ? '' : `<button class="icon-btn" style="width:34px;height:34px" title="Preview" data-act="preview" data-path="${esc(e.path)}" data-name="${esc(e.name)}">${icon('eye', 'i-16')}</button>
+        <button class="icon-btn" style="width:34px;height:34px" title="Download" data-act="download" data-path="${esc(e.path)}">${icon('download', 'i-16')}</button>`}
+        <button class="icon-btn" style="width:34px;height:34px" title="More" data-act="entryMenu" data-path="${esc(e.path)}" data-dir="${isDir}" data-name="${esc(e.name)}">${icon('more', 'i-16')}</button>
       </div>
     </div>`;
 }
@@ -1729,7 +1738,7 @@ function thumbTile(e, kind, cls) {
   if (e.asset && !assetStreamable()) return `<span class="tile-icon ${cls}">${icon(KIND_ICON[kind])}</span>`;
   const src = e.asset ? assetUrl(e) : rawUrl(e.path);
   return `<span class="tile-icon ${cls} thumb-tile">
-      <img class="thumb" loading="lazy" decoding="async" alt="" src="${esc(src)}" onerror="this.remove()">
+      <img class="thumb" loading="lazy" decoding="async" alt="" src="${esc(src)}">
     </span>`;
 }
 
@@ -1737,13 +1746,12 @@ function gridCard(e) {
   const isDir = e.type === 'dir';
   const kind = kindOf(e.name, isDir);
   const cls = KIND_CLASS[kind] || '';
-  const hover = isDir ? ` onpointerenter="prefetchFolder('${esc(e.path).replace(/'/g, "\\'")}')"` : '';
   return `
-    <div class="card"${hover} onclick="activate('${esc(e.path).replace(/'/g, "\\'")}', ${isDir})">
+    <div class="card"${isDir ? ` data-prefetch="${esc(e.path)}"` : ''} data-act="activate" data-path="${esc(e.path)}" data-dir="${isDir}">
       ${thumbTile(e, kind, cls)}
       <b>${esc(e.name)}</b>
       <small>${isDir ? 'Folder' : fmtSize(e.size)}</small>
-      <button class="icon-btn card-menu" title="More" onclick="event.stopPropagation();entryMenu('${esc(e.path).replace(/'/g, "\\'")}', ${isDir}, '${esc(e.name).replace(/'/g, "\\'")}', event)">${icon('more', 'i-16')}</button>
+      <button class="icon-btn card-menu" title="More" data-act="entryMenu" data-path="${esc(e.path)}" data-dir="${isDir}" data-name="${esc(e.name)}">${icon('more', 'i-16')}</button>
     </div>`;
 }
 
@@ -2391,7 +2399,7 @@ async function loadPreview() {
     if (token !== PV.load) return;
     setProgress(null);
     body.innerHTML = `<div class="pv-note"><b>${esc(name)}</b><br>Could not read this file: ${esc(e.message)}<br>
-      <button class="btn tonal" style="margin-top:14px" onclick="downloadEntry('${esc(item.path).replace(/'/g, "\\'")}')">${icon('download', 'i-18')} Download instead</button></div>`;
+      <button class="btn tonal" style="margin-top:14px" data-act="download" data-path="${esc(item.path)}">${icon('download', 'i-18')} Download instead</button></div>`;
     return;
   }
   if (token !== PV.load) return;
@@ -2443,7 +2451,7 @@ async function renderPreview(type, name, blob, item, token) {
     body.innerHTML = inline || fileTooBigForMobile(blob)
       ? `<iframe title="${esc(name)}" src="${url}"></iframe>`
       : `<div class="pv-note"><b>${esc(name)}</b><br>This phone cannot show PDFs inline.<br>
-          <button class="btn filled" style="margin-top:14px" onclick="downloadEntry('${esc(item.path).replace(/'/g, "\\'")}')">${icon('download', 'i-18')} Download PDF</button></div>`;
+          <button class="btn filled" style="margin-top:14px" data-act="download" data-path="${esc(item.path)}">${icon('download', 'i-18')} Download PDF</button></div>`;
     return;
   }
   if (type === 'font') {
@@ -2489,7 +2497,7 @@ async function renderPreview(type, name, blob, item, token) {
   const hex = hexDump(read.bytes.slice(0, 4096));
   body.innerHTML = `<div class="pv-hex">
     <p class="pv-meta" style="margin:0 0 14px">No inline viewer for this format — ${fmtSize(blob.size)}. Here is the first ${fmtSize(hex.length)}:
-      <button class="btn tonal small" style="margin-left:8px" onclick="downloadEntry('${esc(item.path).replace(/'/g, "\\'")}')">${icon('download', 'i-14')} Download</button></p>
+      <button class="btn tonal small" style="margin-left:8px" data-act="download" data-path="${esc(item.path)}">${icon('download', 'i-14')} Download</button></p>
     <pre>${esc(hex)}</pre></div>`;
 }
 
@@ -2505,7 +2513,7 @@ function mediaFallback(kind, name, blob, item) {
     <b>${esc(name)}</b>
     <p class="pv-meta" style="margin:4px 0 0">${fmtSize(blob.size)} · this browser has no ${esc(ext)} decoder for a ${what}.</p>
     <div class="pv-fallback-actions">
-      <button class="btn filled small" data-path="${esc(item.path)}" onclick="downloadEntry(this.dataset.path)">${icon('download', 'i-14')} Save file</button>
+      <button class="btn filled small" data-path="${esc(item.path)}" data-act="download">${icon('download', 'i-14')} Save file</button>
       <a class="btn tonal small" href="${PV.url}" download="${esc(name)}">${icon('external', 'i-14')} Open in a new tab</a>
       <a class="btn text small" href="${githubBlobUrl(item.path)}" target="_blank" rel="noopener">${icon('external', 'i-14')} GitHub</a>
     </div>
@@ -2521,7 +2529,7 @@ function assetCard(name, item, reason) {
     <p class="pv-meta" style="margin:4px 0 0">${fmtSize(item.size)} · stored as a GitHub release asset. ${esc(reason)}</p>
     <div class="pv-fallback-actions">
       <a class="btn filled small" href="${esc(assetUrl(item))}" target="_blank" rel="noopener">${icon('external', 'i-14')} Open on GitHub</a>
-      <button class="btn tonal small" onclick="downloadEntry('${esc(item.path).replace(/'/g, "\\'")}')">${icon('download', 'i-14')} Save file</button>
+      <button class="btn tonal small" data-act="download" data-path="${esc(item.path)}">${icon('download', 'i-14')} Save file</button>
     </div>
   </div>`;
 }
@@ -2727,6 +2735,73 @@ document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'r') {
     if (S.repo) { e.preventDefault(); loadEntries(); }
   }
+});
+
+/* ============================================================
+   Event delegation
+   No inline handlers: every clickable control carries data-act, so
+   data from repositories (file names, paths) is only ever read through
+   dataset and never parsed as code. This also lets the page run under a
+   strict Content-Security-Policy that allows one script hash.
+   ============================================================ */
+const ACTIONS = {
+  toggleNav: () => toggleNav(),
+  closeNav: () => toggleNav(false),
+  openAccounts: () => openAccounts(),
+  cycleTheme: () => cycleTheme(),
+  openConfig: () => openConfig(),
+  openNewRepo: () => openNewRepo(),
+  loadRepos: () => loadRepos(),
+  toggleAutoSort: () => toggleAutoSort(),
+  toggleView: () => toggleView(),
+  openNewFolder: () => openNewFolder(),
+  pickFiles: () => pickFiles(),
+  saveConfig: () => saveConfig(),
+  closeDialog: (el) => closeDialog(el.dataset.dialog),
+  usePatToken: () => usePatToken(),
+  startDeviceFlow: () => startDeviceFlow(),
+  copyDeviceCode: () => copyDeviceCode(),
+  stopDeviceFlow: () => stopDeviceFlow(true),
+  closePreview: () => closePreview(),
+  stepPreview: (el) => stepPreview(Number(el.dataset.delta)),
+  zoomBy: (el) => zoomBy(Number(el.dataset.factor)),
+  resetView: () => resetView(),
+  rotateView: () => rotateView(),
+  toggleWrap: () => toggleWrap(),
+  copyPreviewPath: () => copyPreviewPath(),
+  switchAccount: (el) => switchAccount(el.dataset.id),
+  removeAccount: (el) => removeAccount(el.dataset.id),
+  selectRepo: (el) => selectRepoById(Number(el.dataset.id)),
+  navigate: (el) => navigate(el.dataset.path || ''),
+  goUp: () => goUp(),
+  loadEntries: () => loadEntries(),
+  activate: (el) => activate(el.dataset.path, el.dataset.dir === 'true'),
+  preview: (el) => preview(el.dataset.path, el.dataset.name),
+  download: (el) => downloadEntry(el.dataset.path),
+  entryMenu: (el, ev) => entryMenu(el.dataset.path, el.dataset.dir === 'true', el.dataset.name, ev),
+};
+
+document.addEventListener('click', (ev) => {
+  const el = ev.target && ev.target.closest ? ev.target.closest('[data-act]') : null;
+  if (!el) return;
+  const fn = Object.prototype.hasOwnProperty.call(ACTIONS, el.dataset.act) ? ACTIONS[el.dataset.act] : null;
+  if (fn) fn(el, ev);
+});
+
+document.addEventListener('pointerover', (ev) => {
+  const el = ev.target && ev.target.closest ? ev.target.closest('[data-prefetch]') : null;
+  if (el) prefetchFolder(el.dataset.prefetch);
+});
+
+// A broken thumbnail removes itself. Capture phase catches <img> errors,
+// which do not bubble.
+document.addEventListener('error', (ev) => {
+  if (ev.target && ev.target.classList && ev.target.classList.contains('thumb')) ev.target.remove();
+}, true);
+
+$('repoFilter').addEventListener('input', renderRepos);
+$('patInput').addEventListener('keydown', (ev) => {
+  if (ev.key === 'Enter') usePatToken();
 });
 
 /* ============================================================

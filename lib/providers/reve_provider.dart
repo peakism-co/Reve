@@ -15,6 +15,7 @@ import '../services/notifications.dart';
 import '../services/photo_backup.dart';
 import '../services/updater.dart';
 import '../services/vault.dart' as vault;
+import '../services/token_store.dart' as token_store;
 
 class ReveProvider with ChangeNotifier {
   static T? _firstOrNull<T>(Iterable<T> items, bool Function(T) test) {
@@ -205,11 +206,41 @@ class ReveProvider with ChangeNotifier {
   Future<void> init() async {
     try {
       final box = await Hive.openBox(_boxName);
+      // Tokens live in the platform keystore (flutter_secure_storage) on
+      // native builds. Older builds stored them inside the Hive record; those
+      // are read once, moved to the keystore and stripped from the box.
       final rawAccounts = box.get('accounts', defaultValue: <dynamic>[]);
+      final loadedAccounts = <GithubAccount>[];
+      var migratedTokens = false;
+      for (final entry in rawAccounts as List) {
+        final json = Map<String, dynamic>.from(entry as Map);
+        final id = json['id']?.toString() ?? '';
+        final legacyToken = json['token'] as String? ?? '';
+        String? token;
+        try {
+          token = id.isEmpty ? null : await token_store.readToken(id);
+        } catch (_) {
+          token = null;
+        }
+        if ((token == null || token.isEmpty) && legacyToken.isNotEmpty) {
+          token = legacyToken;
+          try {
+            await token_store.writeToken(id, legacyToken);
+          } catch (_) {
+            // Keep the legacy value for this session; the next save retries.
+          }
+        }
+        if (legacyToken.isNotEmpty) migratedTokens = true;
+        if (id.isEmpty || token == null || token.isEmpty) continue;
+        json['token'] = token;
+        loadedAccounts.add(GithubAccount.fromJson(json));
+      }
       _accounts
         ..clear()
-        ..addAll((rawAccounts as List)
-            .map((e) => GithubAccount.fromJson(Map<String, dynamic>.from(e as Map))));
+        ..addAll(loadedAccounts);
+      if (migratedTokens) {
+        await box.put('accounts', _accounts.map(_accountForBox).toList());
+      }
       _autoSortUploads = box.get(_autoSortKey, defaultValue: true) as bool;
       final savedChannel = box.get(_updateChannelKey) as String?;
       _updateChannel = savedChannel == 'beta'
@@ -455,9 +486,19 @@ class ReveProvider with ChangeNotifier {
     return out;
   }
 
+  /// Account record without the secret. The token goes to token_store.
+  Map<String, dynamic> _accountForBox(GithubAccount account) {
+    final map = account.toJson();
+    map.remove('token');
+    return map;
+  }
+
   Future<void> _saveToBox() async {
     final box = await Hive.openBox(_boxName);
-    await box.put('accounts', _accounts.map((a) => a.toJson()).toList());
+    for (final account in _accounts) {
+      await token_store.writeToken(account.id, account.token);
+    }
+    await box.put('accounts', _accounts.map(_accountForBox).toList());
     if (_activeAccount != null) {
       await box.put(_activeIdKey, _activeAccount!.id);
     } else {
@@ -619,6 +660,11 @@ class ReveProvider with ChangeNotifier {
 
   Future<void> removeAccount(String id) async {
     _accounts.removeWhere((a) => a.id == id);
+    try {
+      await token_store.deleteToken(id);
+    } catch (_) {
+      // The account is already gone from memory and from the box below.
+    }
     if (_activeAccount?.id == id) {
       _activeAccount = _accounts.isEmpty ? null : _accounts.first;
       _resetBrowseState();

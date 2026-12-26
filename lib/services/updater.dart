@@ -37,6 +37,7 @@ class UpdateInfo {
     this.channel,
     this.build = 0,
     this.assets = const [],
+    this.checksumUrl,
   });
 
   final String version;
@@ -47,6 +48,9 @@ class UpdateInfo {
   final String? channel;
   final int build;
   final List<UpdateAsset> assets;
+
+  /// Download URL of the release's SHA256SUMS asset, when it has one.
+  final String? checksumUrl;
 
   /// The APK matching [abi] (for example `arm64-v8a`), or the only APK when
   /// the device ABI is unknown and there is nothing to choose between.
@@ -108,6 +112,48 @@ class UpdateInfo {
 class Updater {
   const Updater._();
 
+  /// Only the project's own release downloads may be fetched for an update.
+  static bool isReleaseUrl(String url) {
+    final uri = Uri.tryParse(url);
+    if (uri == null || uri.scheme != 'https' || uri.host != 'github.com') {
+      return false;
+    }
+    return uri.path.startsWith('/${AppConfig.updateRepo}/releases/download/');
+  }
+
+  /// Reads the published SHA-256 for [asset] from the release's SHA256SUMS
+  /// file. Throws when the release has none or the hash is not listed, so an
+  /// update is never installed without an expected checksum.
+  static Future<String> checksumFor(UpdateInfo info, UpdateAsset asset) async {
+    if (!isReleaseUrl(asset.url)) {
+      throw Exception(
+          'Refusing to download an update from an unexpected address.');
+    }
+    final checksumUrl = info.checksumUrl;
+    if (checksumUrl == null || !isReleaseUrl(checksumUrl)) {
+      throw Exception(
+          'This release has no SHA256SUMS file. Refusing to install an unverified update.');
+    }
+    final response = await http
+        .get(Uri.parse(checksumUrl))
+        .timeout(const Duration(seconds: 30));
+    if (response.statusCode != 200) {
+      throw Exception(
+          'Could not fetch SHA256SUMS (HTTP ${response.statusCode}).');
+    }
+    for (final line in const LineSplitter().convert(response.body)) {
+      final parts = line.trim().split(RegExp(r'\s+'));
+      if (parts.length < 2) continue;
+      final hash = parts.first.toLowerCase();
+      var name = parts.last;
+      if (name.startsWith('*')) name = name.substring(1);
+      if (name == asset.name && RegExp(r'^[0-9a-f]{64}$').hasMatch(hash)) {
+        return hash;
+      }
+    }
+    throw Exception('No checksum was published for ${asset.name}.');
+  }
+
   /// The newest release for [channel], or `null` when there is nothing to
   /// compare against yet. Network and API failures throw.
   static Future<UpdateInfo?> latest({
@@ -145,12 +191,17 @@ class Updater {
     if (match == null) return null;
     final name = (release['name'] as String?)?.trim() ?? '';
     final assets = <UpdateAsset>[];
+    String? checksumUrl;
     for (final entry in (release['assets'] as List?) ?? const []) {
       if (entry is! Map) continue;
       final assetName = (entry['name'] as String?) ?? '';
-      if (!assetName.toLowerCase().endsWith('.apk')) continue;
       final url = entry['browser_download_url'] as String?;
       if (url == null || url.isEmpty) continue;
+      if (assetName == 'SHA256SUMS') {
+        checksumUrl = url;
+        continue;
+      }
+      if (!assetName.toLowerCase().endsWith('.apk')) continue;
       assets.add(UpdateAsset(
         name: assetName,
         url: url,
@@ -167,6 +218,7 @@ class Updater {
       pageUrl: (release['html_url'] as String?) ??
           'https://github.com/${AppConfig.updateRepo}/releases',
       assets: assets,
+      checksumUrl: checksumUrl,
     );
   }
 }

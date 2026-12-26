@@ -1733,6 +1733,14 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
     final provider = context.read<ReveProvider>();
     final opening = provider.checkForUpdates(manual: true);
     final apkUrl = ValueNotifier<String?>(null);
+    // State lives outside the StatefulBuilder so rebuilds keep the progress
+    // values instead of resetting them to zero every frame.
+    String? error;
+    double? progress;
+    var downloaded = 0;
+    var total = 0;
+    var busy = false;
+    var installing = false;
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => ListenableBuilder(
@@ -1742,17 +1750,14 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
           final cs = Theme.of(context).colorScheme;
           return StatefulBuilder(
             builder: (dialogContext, setState) {
-              String? error;
-              double? progress;
-              var downloaded = 0;
-              var busy = false;
-
               Future<void> install() async {
                 setState(() {
                   busy = true;
+                  installing = false;
                   error = null;
                   progress = 0;
                   downloaded = 0;
+                  total = 0;
                 });
                 try {
                   var asset = update?.apkFor(await deviceAbi());
@@ -1776,26 +1781,54 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
                     );
                   }
                   if (asset == null) {
-                    throw Exception('This release has no APK attached.');
+                    throw Exception('The release has no APK attached.');
                   }
-                  apkUrl.value = asset.url;
+                  final chosen = asset;
+                  apkUrl.value = chosen.url;
+                  if (dialogContext.mounted) {
+                    setState(() => total = chosen.size);
+                  }
+                  final checksum = await Updater.checksumFor(update!, chosen);
                   final path = await downloadApk(
-                    asset,
+                    chosen,
+                    expectedSha256: checksum,
                     onProgress: (fraction, loaded) {
                       if (dialogContext.mounted) {
                         setState(() {
                           progress = fraction;
                           downloaded = loaded;
+                          if (fraction != null && fraction > 0 && loaded > 0) {
+                            total = (loaded / fraction).round();
+                          } else if (total <= 0) {
+                            total = chosen.size;
+                          }
                         });
                       }
                     },
                   );
+                  if (dialogContext.mounted) {
+                    setState(() {
+                      installing = true;
+                      progress = 1;
+                      if (total > 0) downloaded = total;
+                    });
+                  }
                   await installApk(path);
                   if (dialogContext.mounted) Navigator.of(dialogContext).pop();
                 } catch (e) {
-                  if (dialogContext.mounted) setState(() => error = e.toString());
+                  if (dialogContext.mounted) {
+                    setState(() {
+                      error = e.toString();
+                      installing = false;
+                    });
+                  }
                 } finally {
-                  if (dialogContext.mounted) setState(() => busy = false);
+                  if (dialogContext.mounted) {
+                    setState(() {
+                      busy = false;
+                      installing = false;
+                    });
+                  }
                 }
               }
 
@@ -1925,7 +1958,11 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
                             )
                           : const Icon(Icons.download_rounded),
                       label: Text(busy
-                          ? 'Downloading ${(downloaded / 1024 / 1024).toStringAsFixed(1)} MB${progress == null ? '' : ' · ${(progress! * 100).round()}%'}'
+                          ? (installing
+                              ? 'Installing…'
+                              : total > 0
+                                  ? 'Downloading ${(downloaded / 1048576).toStringAsFixed(1)} / ${(total / 1048576).toStringAsFixed(1)} MB${progress == null ? '' : ' · ${(progress! * 100).round()}%'}'
+                                  : 'Downloading ${(downloaded / 1048576).toStringAsFixed(1)} MB')
                           : 'Download & install'),
                     ),
                 ],
