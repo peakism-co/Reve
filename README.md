@@ -1,484 +1,125 @@
-<p align="center"><img src="assets/icon-192.png" width="104" height="104" alt="reve logo"></p>
-
 # reve
 
-**Turn GitHub repositories into personal cloud storage.**
+**Turn GitHub repositories into your own cloud drive.**
 
-`reve` gives you a MiXplorer-style file manager on top of the GitHub REST API:
-browse repositories and branches, upload files with automatic sorting, preview
-media inline, create folders and repositories, and delete with a single commit.
-There is no storage server in the middle — your files live in your own repos.
+reve is a free file manager that uses your GitHub repositories as storage. Your
+files live in your own repos, not on a reve server. Use the web app in any
+browser, or install the Android app for large files, photo backup and an
+encrypted Vault.
 
-Two clients ship in this repo:
-
-| Client | Path | Stack |
-| --- | --- | --- |
-| Web app (single file) | [`index.html`](index.html) | Vanilla JS, Material 3 CSS |
-| Android / desktop app | [`lib/`](lib) | Flutter, Material 3 |
+[**Open the web app**](https://peakism-co.github.io/Reve/) · [**Download for Android**](https://github.com/peakism-co/Reve/releases) · [GPL-3.0 license](LICENSE)
 
 ---
 
-## Features
+## What you can do
 
-- **Zero-backend** — the web client is one static `index.html`, hosted anywhere.
-- **Multi-account** — several GitHub accounts at once, switch in one tap.
-  Sign in with a personal access token, or with GitHub's device flow (one button,
-  a copied code, no token to paste).
-- **Downloads with progress** — the same thin bar that tracks uploads reports
-  each download byte-for-byte, on the web and in the app. Files are read through
-  the API, so private repositories work and the bar is real, not a spinner.
-- **Smart auto-sorting uploads** — files are filed into `images/`, `documents/`,
-  `media/`, `archives/`, `code/`, `others/` based on extension (toggleable).
-- **Fast folder navigation** — listings are cached per branch+path, in-flight
-  requests are de-duped, folders are prefetched on hover and the browser
-  back/forward buttons (and a shareable `#/folder` URL) work without refetching.
-- **Rich previews** — every file gets a viewer. Images (pinch/wheel zoom, pan,
-  swipe through the folder), video and audio streamed by the platform player,
-  Markdown, pretty-printed JSON, CSV/TSV tables, fonts, source and plain text,
-  PDF, plus a hex dump for anything else. Photos, videos and songs the decoder
-  rejects still get an inline card with the format badge, size, *Save* and
-  *Open in a new tab* instead of a dump.
-- **Repository management** — create public/private repos with `auto_init`,
-  switch branches, follow the default branch automatically.
-- **Full file operations** — upload (multi-file + drag and drop), download,
-  create folder, rename, recursive delete, list and grid views.
-- **Device-code OAuth** — no client secret, no redirect juggling; enabled in this
-  repo, works in the APK directly and on the web through the broker.
-- **In-app updates** — the APK compares itself with the published releases on
-  start-up and on every refresh, with a switch for alpha/beta builds.
-- **Resilient networking** — Android builds retry a failed `api.github.com`
-  lookup through DNS-over-HTTPS, which fixes the `Failed host lookup` error on
-  phones whose private DNS or VPN breaks name resolution.
-- **Honest limits, lifted** — GitHub rejects a Contents API request body over
-  ~52 MB, and base64 inflates a file by a third, so a committed file tops out at
-  39 MiB. `reve` therefore commits files up to 38 MiB and stores anything larger
-  as a release asset (up to 2 GB each) without asking. The file keeps its place
-  in the folder listing, previews inline, and plays with byte-range seeks.
-- **Material 3** — light/dark/auto themes, responsive layout, keyboard friendly.
-
-### Large files
-
-GitHub has two different ceilings: a commit body stops at 39 MiB, a release
-asset at 2 GB. `reve` uses the second one for anything the first refuses.
-
-- The app streams big picks from disk into a prerelease tagged `reve-assets`
-  (never shown as the repository's latest release), then records the mapping in
-  `.reve/assets.json` — a small committed file that keeps the upload visible in
-  the tree, with its real name, size and format.
-- Previews download the asset through the API, so private repositories work too.
-  Video and audio get a short-lived signed URL and play with `Range` requests,
-  which is what makes seeking work rather than buffering the whole film.
-  GitHub always serves the bytes as `application/octet-stream`, whatever type
-  was uploaded; players sniff the container, so MP4/WebM/MKV and the usual audio
-  formats play, but an exotic container may fall back to the save card.
-- Deleting an asset-backed file removes both the index entry and the asset;
-  deleting a folder takes its assets with it.
-- The browser cannot do the same upload: `uploads.github.com` answers the CORS
-  preflight with 400, and release-asset downloads carry no
-  `Access-Control-Allow-Origin`. The web client keeps the 38 MiB commit path
-  and tells you to use the app above it. For **public** repositories it still
-  streams asset images, video and audio inline (media elements do not need
-  CORS); private repositories open them on GitHub instead.
-
-### Brand assets
-
-One artwork file is the source of truth: put the PNG at
-`assets/logo.png` (the script falls back to `assets/icon.png`) and run
-
-```bash
-python3 tools/make_icons.py
-```
-
-It resizes **those exact pixels** — no redraw, no re-trace — into
-`assets/icon.png` (1024 store art), `icon-512.png`/`icon-192.png` (app + README),
-`assets/android/mipmap-*/ic_launcher.png` and `ic_launcher_foreground.png`, the adaptive-icon XML plus its background colour
-sampled from the artwork's corners, and `web/icons/` including the maskable
-variants. Android therefore gets a proper adaptive icon, so every launcher mask
-shape (circle, squircle, rounded square) crops cleanly. The web client inlines
-the 192 px PNG as its brand mark and the 32 px one as its favicon, so
-`index.html` stays a single self-contained file.
+- **Upload and browse files** like a normal file manager — list or grid view,
+  folders, drag and drop.
+- **Preview almost anything** inline: photos, video, audio, PDFs, Markdown,
+  JSON, CSV tables, fonts, source code, and a hex view for everything else.
+- **Store large files** (Android app): files up to **2 GB** are saved as GitHub
+  release assets and still appear in your folders.
+- **Keep files sorted** automatically into `images/`, `documents/`, `media/`,
+  `archives/`, `code/` and `others/`.
+- **Protect private files** with the **Vault** (Android app): files in the
+  `Vault/` folder are encrypted on your phone with a passphrase and a recovery
+  key.
+- **Back up your camera** (Android app): new photos and videos upload on their
+  own, on Wi-Fi only if you prefer.
+- **Organize with ease**: rename, move, copy, delete, restore from trash, view
+  version history and share links.
+- **Use several GitHub accounts** at once and switch in one tap.
+- **Stay updated**: the Android app checks for new builds and shows download
+  progress while it installs.
 
 ---
 
-## Quick start (web)
+## Get started
 
-1. Clone the repo or download `index.html`.
-2. Open the file, or serve it: `python3 -m http.server 8080`.
-3. Click **Sign in with GitHub**, press the code that is copied for you, and
-   pick a repository.
+### On the web
 
-### Host on GitHub Pages
+1. Open [peakism-co.github.io/Reve](https://peakism-co.github.io/Reve/).
+2. Tap **Connect GitHub account** and sign in with GitHub.
+3. Pick a repository — or create one — and upload your first file.
 
-1. Push this repo to GitHub.
-2. **Settings → Pages → Source: Deploy from a branch → `main` / `/ (root)`**.
-3. Visit `https://<user>.github.io/Reve/`.
+Nothing to install. The web app is a single static page.
 
-`.nojekyll` is already present so no files get filtered.
+### On Android
 
-Live now: <https://peakism-co.github.io/Reve/>.
+1. Open [Releases](https://github.com/peakism-co/Reve/releases) and download the
+   APK for your phone:
+   - `arm64-v8a` — most phones from about 2016 onward
+   - `armeabi-v7a` — older 32-bit phones
+   - `x86_64` — emulators and Intel tablets
+2. Install it. Android may ask you to allow installs from your browser.
+3. Open reve, sign in with GitHub, and pick a repository.
 
-### Host on Vercel (web app + OAuth broker)
+Each release also ships a `SHA256SUMS` file. The in-app updater checks it before
+installing an update.
 
-`vercel.json` + `api/oauth.js` are configured for a same-origin deploy: the
-static app is served from the repo root and the OAuth function from `/api/oauth`.
-See [OAuth broker](#oauth-broker-optional) for the environment variables.
+### Signing in
 
----
+You have two choices:
 
-## Authentication
+- **Sign in with GitHub** — reve opens GitHub, shows a short code and waits for
+  you to approve. No password is ever shared with reve.
+- **Personal access token** — paste a token you create on GitHub. Use a classic
+  token with the `repo` scope, or a fine-grained token with
+  **Contents: Read and write**.
 
-Two ways in, both in the app and in `index.html`:
+Tokens are stored only on your device. Remove an account in the app to forget
+its token.
 
-1. **Personal access token.** Paste a classic token with the `repo` scope, or a
-   fine-grained token with *Contents: Read and write*, into the sign-in sheet.
-   The token never leaves the device (Hive in the app, `localStorage` in the
-   browser).
-2. **Sign in with GitHub (device flow).** One button copies an 8-character code
-   to the clipboard, opens <https://github.com/login/device> and polls until you
-   approve. Native builds talk to GitHub directly; browsers go through the
-   broker because GitHub sends no CORS headers for `/login/device/code`.
-
-OAuth needs an OAuth App (<https://github.com/settings/developers>). The
-**client ID is public** and is baked into the build (`DEFAULT_CLIENT_ID` in
-`index.html`, `AppConfig.oauthClientId` in the app); the **client secret never
-leaves the backend**, and the device flow does not need one at all.
-
-> The broker still implements the authorization-code (`start` + callback)
-> endpoints for custom clients, but the bundled UI no longer needs them.
+> **Tip:** Use a separate repository for storage, for example a private repo
+> called `reve-drive`. You can point reve at any repo you own or collaborate
+> on.
 
 ---
 
-## Device flow
+## Good to know
 
-Device flow is **enabled and verified** for this deployment:
-
-| | |
+| Question | Answer |
 | --- | --- |
-| OAuth App client ID | `Ov23liKqKI4YQP1Ie3OQ` (public identifier, not a secret) |
-| Baked into | `index.html` (`DEFAULT_CLIENT_ID`) and `lib/config.dart` |
-| Actions variable | `OAUTH_CLIENT_ID` (used by both build workflows) |
-| Verified | `POST github.com/login/device/code` → user code; broker poll → `authorization_pending` |
+| Where are my files? | As ordinary commits in the GitHub repository you pick. You can always view them on GitHub too. |
+| How big can a file be? | Web app: 38 MB per file. Android app: 38 MB as a normal commit, up to 2 GB as a release asset. Vault files: up to 38 MB. |
+| Do I need a GitHub account? | Yes. reve uses GitHub for storage and sign-in. |
+| Is there a reve server? | No. Your files go straight to GitHub. Only sign-in on the web goes through a small public OAuth helper. |
+| What if I forget my Vault passphrase? | Use your recovery key. Save it somewhere safe when you set up the Vault. |
+| Which builds do I get? | The app can follow stable builds or include beta and alpha builds. Turn this on under **Updates**. |
 
-No client secret is involved. The client ID is compile-time configuration
-(`--dart-define=OAUTH_CLIENT_ID`), so swapping OAuth Apps means rebuilding; the
-Settings sheet only holds the broker URL.
-
-### Where it works
-
-- **Android APK / desktop** — talks to `github.com` directly. Works out of the box.
-- **Web** — GitHub sends no CORS headers for `/login/device/code`, so the browser
-  must proxy the two calls through the broker. A default broker is baked into
-  `index.html`, so this works without any setup.
-
-### Deploy the broker (needed once for web device flow)
-
-```bash
-cd backend/cloudflare-worker
-npm install
-npx wrangler login
-npx wrangler secret put GITHUB_CLIENT_ID      # Ov23liKqKI4YQP1Ie3OQ
-npx wrangler deploy                            # prints https://reve-oauth.<sub>.workers.dev
-```
-
-Then open the web app → **Settings** → paste that URL as the *Backend base URL*.
-`GITHUB_CLIENT_SECRET` is **not** required for device flow — only for the popup
-flow, whose callback URL must be `<broker>/api/oauth` exactly.
-
-## OAuth broker (optional)
-
-Both implementations follow the same contract:
-
-| Request | Result |
-| --- | --- |
-| `GET /api/oauth?action=start&client_id=…&origin=…&nonce=…` | `302` to GitHub authorize |
-| `GET /api/oauth?code=…&state=…` | HTML page that `postMessage`s `{type:'reve:oauth', token, error, state}` to the opener, with a copyable-token fallback |
-| `POST /api/oauth` `{code}` | `application/json` exchange (CORS) |
-| `GET /api/oauth?action=device_start&client_id=…&scope=repo` | device code + user code (CORS) |
-| `POST /api/oauth` `{client_id, device_code}` | token, or `{error:'authorization_pending' \| 'slow_down' \| …}` |
-| `GET /api/oauth?action=health` | `{ok:true}` |
-
-`state` is `base64url({o,n,e})` + `.` + `HMAC-SHA256` keyed with
-`GITHUB_CLIENT_SECRET`, valid for 10 minutes, and it can be used once.
-
-**Device flow needs no secret at all** — only the public client ID. A broker
-deployed for device codes alone can run with `GITHUB_CLIENT_ID` only; the
-popup flow additionally needs `GITHUB_CLIENT_SECRET`. When `GITHUB_CLIENT_ID`
-is set, the broker refuses other client IDs so it cannot be used as an open
-relay. Every endpoint is rate limited per client IP, and the only scope it
-asks for is `OAUTH_SCOPE` (default `repo`).
-
-### Option A — Cloudflare Worker
-
-```bash
-cd backend/cloudflare-worker
-npm install
-npx wrangler login
-
-npx wrangler secret put GITHUB_CLIENT_ID      # device flow needs only this
-npx wrangler secret put GITHUB_CLIENT_SECRET  # popup flow only
-npx wrangler deploy
-```
-
-Then set the OAuth App **Authorization callback URL** to
-`https://reve-oauth.<your-subdomain>.workers.dev/api/oauth`.
-
-Set `ALLOWED_ORIGINS=https://you.github.io` (comma separated) to list the origins
-that may call the broker from a browser. With no value, only the broker's own
-origin is allowed, so a same-origin Vercel deploy works without extra config.
-Native clients send no `Origin` header and are still accepted. `ALLOWED_ORIGINS=*`
-still works, but it opens the broker to any website; use it only for testing.
-
-### Option B — Vercel
-
-```bash
-vercel                    # link the project
-vercel env add GITHUB_CLIENT_ID
-vercel env add GITHUB_CLIENT_SECRET
-vercel --prod
-```
-
-Same-origin deploy: callback URL `https://<project>.vercel.app/api/oauth`.
-
-### Live broker
-
-`https://reve-oauth.sofikuw.workers.dev` (worker `reve-oauth`) is deployed and is
-the default backend baked into `index.html` and `lib/config.dart`, so neither
-client needs setup. `ALLOWED_ORIGINS` must list every origin that calls it:
-
-```bash
-npx wrangler deploy          # uses [vars] ALLOWED_ORIGINS from wrangler.toml
-npx wrangler secret put GITHUB_CLIENT_ID
-```
-
-### Wiring the web app
-
-Account dialog → **Sign in with GitHub** → the client ID and broker URL are
-pre-filled; press the button. Both values live in `localStorage`, so a
-self-hosted broker only needs the URL pasted in **Settings**.
-
-Verify a deployment with
-`curl https://<broker>/api/oauth?action=health` →
-`{"ok":true,"configured":…,"service":"reve-oauth"}`.
+GitHub allows 5,000 API requests per hour per signed-in user. Normal browsing
+and uploading fits easily; very large folders use more requests.
 
 ---
 
-## Build the Android APK
+## Privacy and security
 
-### GitHub Actions (recommended)
+- **Your files stay yours.** reve has no storage server. Files move between
+  your device and GitHub.
+- **Tokens stay local.** Android keeps them in the system keystore. The web app
+  keeps them in the browser and runs under a strict Content-Security-Policy.
+- **Vault uses real encryption.** Files are locked with AES-256-GCM and a key
+  derived from your passphrase or recovery key. Tampering is detected.
+- **Updates are verified.** An APK is installed only when its SHA-256 matches
+  the published release checksum.
+- **No passwords.** reve never asks for your GitHub password.
 
-**Actions → Release Android APKs → Run workflow** builds split APKs and
-publishes them as a GitHub release. Three inputs:
-
-| Input | Meaning |
-| --- | --- |
-| `release_channel` | `alpha`, `beta` or `stable` — alpha/beta are marked as pre-releases, stable becomes *latest* |
-| `version` | version **name**, e.g. `1.0.0`; blank uses `pubspec.yaml`. Passed as `--build-name`, so the pubspec is never edited |
-| `version_code` | Android version code; blank derives `100000000 + (major*10000 + minor*100 + patch) * 10000 + rank*1000 + build` (see below) |
-
-Each run numbers itself per version **and** channel (`#001`, `#002`, …) by
-looking at the existing tags, so the release title always says which build is
-newest:
-
-```
-v1.0.0-alpha.001   release "reve 1.0.0 · alpha #001"   pre-release
-v1.0.0-alpha.002   release "reve 1.0.0 · alpha #002"   pre-release
-v1.0.0-beta.001    release "reve 1.0.0 · beta #001"    pre-release
-v1.0.0-stable.001  release "reve 1.0.0 · stable #001"  latest
-```
-
-Every release carries three APKs — install the one matching the phone's CPU:
-
-```
-reve-1.0.0-beta-001-arm64-v8a.apk     almost every phone from ~2016 on
-reve-1.0.0-beta-001-armeabi-v7a.apk   older 32-bit phones
-reve-1.0.0-beta-001-x86_64.apk        emulators and Intel tablets
-```
-
-The channel rank (alpha 0, beta 1, stable 2) is baked into the version code, so
-stable installs over beta and beta over alpha of the same version instead of
-being rejected as a downgrade.
-
-Flutter then adds its own ABI offset on top of `--build-number` — `armeabi-v7a`
-+1000, `arm64-v8a` +2000, `x86_64` +4000 — so each APK carries a slightly
-different code. The workflow reads the real one back with `aapt2 dump badging`
-and lists it per APK in the release notes, rather than quoting the number it
-computed.
-
-The leading `100000000` epoch exists because the version line restarted at
-`1.0.0`; the abandoned `1.2.x` / `1.3.x` builds shipped codes near
-`103000000`, so without it the first `1.0.0` would be a downgrade and Android
-would refuse to install it over them. `1.0.0-beta.001` therefore becomes
-`200001001` (`200003001` on arm64) — above every older build, below Android's
-2.1e9 ceiling.
-
-- Optional repository variable `OAUTH_CLIENT_ID` enables the device flow.
-- Required repository secret `ANDROID_KEYSTORE_B64`: a base64 PKCS12 release
-  keystore. Every release must be signed with the **same** key, otherwise
-  Android rejects the new APK over the old one with "app not installed". The
-  workflow publishes each APK's SHA-256 and the signing certificate's SHA-256
-  in the release notes, so a mismatch is visible at a glance. Create the key
-  once and store it in the repository secrets:
-
-  ```bash
-  keytool -genkeypair -keystore reve-release.jks -storetype PKCS12 \
-    -storepass '<strong password>' -keypass '<strong password>' \
-    -alias reve -keyalg RSA -keysize 4096 -validity 10950 \
-    -dname "CN=reve,O=Peakism,C=US"
-  base64 -w0 reve-release.jks   # → ANDROID_KEYSTORE_B64
-  ```
-
-  Also set `ANDROID_KEYSTORE_PASSWORD` (store password), `ANDROID_KEY_ALIAS`
-  (`reve`) and `ANDROID_KEY_PASSWORD` (key password). With those secrets the
-  workflow adds a proper `release` signing config and signs with it. Without
-  `ANDROID_KEYSTORE_PASSWORD` it falls back to the legacy debug keystore
-  (password `android`) and prints a warning. Switching to a new keystore means
-  existing installs need one uninstall; keep the same key afterwards.
-
-  Keep that keystore: losing it means every later release needs another
-  uninstall. Builds published before the key existed were signed with a
-  throwaway key, so those need to be uninstalled once; everything signed with
-  this key upgrades in place. The abandoned `1.2.x` / `1.3.x` releases are kept
-  as drafts, so the updater only ever offers the `1.0.0` line.
-
-- The first run generates the missing `android/` platform folder with
-  `flutter create --platforms=android .`, so nothing extra is committed.
-
-### Versioning
-
-The app started at `1.0.0` (beta #001). A release only moves the version on
-when it carries **at least five** user-facing changes — new, removed or
-visibly different features, not fixes, refactors or CI edits. Those releases
-bump by `0.0.1`; anything smaller ships as another build (`#002`, `#003`, …) of
-the same version. `pubspec.yaml` holds the number; the workflow derives the
-tag, APK names and build number from it, so passing `version` is only for
-one-offs.
-
-### Locally
-
-```bash
-flutter pub get
-flutter create --platforms=android --org com.sofikuw --project-name reve .
-# swap the Flutter launcher logo for reve's (mipmaps + adaptive-icon XML):
-cp -r assets/android/. android/app/src/main/res/
-# release builds need the permission the template omits:
-#   add <uses-permission android:name="android.permission.INTERNET"/>
-#   to android/app/src/main/AndroidManifest.xml
-flutter build apk --release --dart-define=OAUTH_CLIENT_ID=Ov23liKqKI4YQP1Ie3OQ
-# build/app/outputs/flutter-apk/app-release.apk
-```
-
-> Without that permission a release APK fails with
-> `SocketException: Failed host lookup: 'github.com'`. The CI workflow adds it
-> automatically, and `lib/services/dns_fallback_io.dart` retries a lookup that
-> still fails through DNS-over-HTTPS.
-
-### Flutter web
-
-```bash
-flutter build web --release --dart-define=OAUTH_CLIENT_ID=Iv1.xxxx \
-                          --dart-define=OAUTH_BACKEND=https://reve-oauth.example.workers.dev
-```
-
-`.github/workflows/deploy-web.yml` uploads `build/web` as an artifact.
-The flagship web experience remains the root `index.html`.
+Found a security problem? Please report it privately to the maintainers instead
+of opening a public issue.
 
 ---
 
-## In-app updates
+## For developers
 
-The app knows its own version (`--dart-define=APP_VERSION` / `APP_BUILD`, baked
-in by the release workflow) and asks GitHub for the published releases on
-start-up and on every refresh. When something newer exists, a snackbar offers
-*Get it*, and the overflow menu grows an *Update …* entry.
+The repo ships two clients: a single-file web app (`index.html`) and a Flutter
+app (`lib/`). A small optional OAuth helper exists as a Cloudflare Worker and a
+Vercel function for web sign-in.
 
-**Updates → Beta and alpha builds** switches the channel:
-
-| Switch | Sees |
-| --- | --- |
-| off | stable releases only |
-| on | alpha + beta + stable, newest of them wins |
-
-Comparison is semver first, then channel (alpha < beta < stable), then build
-number, so a stable `1.0.0` beats `1.0.0-beta.004`, which beats
-`1.0.0-alpha.004`. **Download & install** streams the APK for the phone's CPU,
-shows the downloaded / total MB and percent on the button and bar, verifies the
-APK against the release's `SHA256SUMS` file, and then hands it to Android's
-installer. The hash is computed while the bytes stream in; a missing checksum,
-a wrong hash or a URL outside the project's GitHub releases stops the install.
-The APK installs over the current build without touching accounts, as long as
-both builds were signed with the same key (see the signing secrets above).
-
-`index.html` stays a single static file; the update check lives only in the
-Flutter app.
-
----
-
-## How uploads are stored
-
-| Extension group | Folder |
-| --- | --- |
-| images (png, jpg, gif, webp, svg, …) | `images/` |
-| video + audio (mp4, webm, mp3, flac, …) | `media/` |
-| documents (pdf, md, json, csv, …) | `documents/` |
-| archives (zip, tar, gz, …) | `archives/` |
-| source code (dart, ts, go, py, …) | `code/` |
-| everything else | `others/` |
-
-Auto-sort applies to the current folder; sharing a filename overwrites the
-existing blob by looking up its SHA (409 → retry). Folders are real folders:
-`reve` writes a `.gitkeep` so git can track an otherwise empty directory.
-
----
-
-## Security
-
-- Tokens are stored **locally only** — `localStorage` (web), the browser's Hive
-  store (Flutter web), or the platform keystore via `flutter_secure_storage`
-  (Android/iOS, desktop). The web client cannot use a keystore; its tokens rely
-  on the page's strict Content-Security-Policy and on removing inline event
-  handlers, so repository file names can never run as script.
-- The web app runs under a strict Content-Security-Policy: only its single
-  script, allowed by SHA-256 hash, may run. If you edit the script in
-  `index.html`, run `python3 tools/update_csp_hash.py` to update the policy.
-- Vault files use AES-256-GCM with a random nonce per file. The content key is
-  wrapped with a PBKDF2-HMAC-SHA256 key from the passphrase and with the
-  32-byte recovery key, so either secret opens the file. The header is
-  authenticated too, so a changed file fails the integrity check.
-- Update APKs are installed only from `github.com/peakism-co/Reve/releases` and
-  only when their SHA-256 matches the release's `SHA256SUMS` asset.
-- OAuth brokers check the request origin, allow only the configured client ID
-  and scope, sign and expire state, use each state once, rate limit per IP, and
-  embed their hand-off page JSON with `<` escaped under a nonce CSP.
-- All traffic goes directly to `api.github.com` (plus the optional OAuth broker
-  you deploy yourself).
-- Use fine-grained tokens limited to storage repositories, and revoke them when
-  you stop using a device.
-- The OAuth **client secret** belongs in backend environment variables only.
-- `reve` never asks for your GitHub password.
-
-Rate limits are shown in the web app; the Contents API allows 5 000 requests per
-hour per authenticated user.
-
----
-
-## Project layout
-
-```
-index.html                        standalone web app (HTML + CSS + JS)
-api/oauth.js                      Vercel serverless OAuth broker
-vercel.json                       same-origin deploy config
-backend/cloudflare-worker/        Cloudflare Worker OAuth broker
-lib/main.dart                     Flutter entry point (Material 3)
-lib/config.dart                   --dart-define configuration
-lib/models/                       account + file models
-lib/services/github_service.dart  GitHub REST, byte reads, streamed uploads
-lib/services/dns_fallback*.dart   DNS-over-HTTPS retry for native builds
-lib/providers/reve_provider.dart  app state (accounts, repos, files, progress)
-lib/ui/screens/                   explorer, accounts and preview screens
-tools/make_icons.py               regenerates every icon from one PNG
-web/                              Flutter web shell (index.html, manifest)
-.github/workflows/                APK + Flutter web builds
-```
+- Build the Android APKs with the **Release Android APKs** workflow.
+- Run `python3 tools/update_csp_hash.py` after editing the script in
+  `index.html`.
+- Full build steps, environment variables, signing secrets and broker details
+  are in [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
 
 ---
 
@@ -486,10 +127,5 @@ web/                              Flutter web shell (index.html, manifest)
 
 Copyright (C) 2026 Peakism.
 
-Reve is free software: you can redistribute it and/or modify it under the terms
-of the **GNU General Public License, version 3** as published by the Free
-Software Foundation — see [LICENSE](LICENSE).
-
-Reve is distributed in the hope that it will be useful, but **without any
-warranty**; without even the implied warranty of merchantability or fitness for
-a particular purpose.
+reve is free software under the **GNU General Public License v3**. You can use,
+study, share and improve it. It comes with no warranty.
