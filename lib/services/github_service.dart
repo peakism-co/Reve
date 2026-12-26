@@ -26,6 +26,21 @@ class DeviceAuthorization {
   });
 }
 
+/// Result of one device-flow poll.
+///
+/// GitHub answers `slow_down` when the client polls too often and requires the
+/// interval to grow by 5 seconds. Treating it like a normal pending reply (and
+/// polling at the old speed) can leave the app waiting forever.
+class DevicePollResult {
+  const DevicePollResult.token(this.token) : slowDown = false;
+  const DevicePollResult.pending({this.slowDown = false}) : token = null;
+
+  final String? token;
+  final bool slowDown;
+
+  bool get hasToken => token != null && token!.isNotEmpty;
+}
+
 class GithubService {
   static const String baseUrl = 'https://api.github.com';
   static const String uploadsUrl = 'https://uploads.github.com';
@@ -206,50 +221,59 @@ class GithubService {
     );
   }
 
-  /// Returns an access token once the user authorized the app.
-  /// Returns `null` while GitHub still reports `authorization_pending` or
-  /// `slow_down` — the caller should keep polling.
-  static Future<String?> pollDeviceFlow(
+  /// Polls once for an access token.
+  ///
+  /// Returns a token when the user approved the device. Returns a pending
+  /// result (`pending` or `slowDown`) while GitHub is still waiting; the caller
+  /// must keep polling and add 5 seconds to its interval after `slowDown`.
+  static Future<DevicePollResult> pollDeviceFlow(
     String clientId,
     String deviceCode, {
     String? backend,
   }) async {
     final base = backend?.trim().replaceAll(RegExp(r'/+$'), '') ?? '';
     final Map<String, dynamic> data;
+    final payload = jsonEncode({
+      'client_id': clientId,
+      'device_code': deviceCode,
+      'grant_type': 'urn:ietf:params:oauth:grant-type:device_code',
+    });
 
     if (base.isNotEmpty) {
       final response = await _post(
         Uri.parse('$base/api/oauth'),
-        headers: const {'Content-Type': 'application/json'},
+        headers: const {'Content-Type': 'application/json', 'Accept': 'application/json'},
         body: jsonEncode({'client_id': clientId, 'device_code': deviceCode}),
       );
       data = jsonDecode(response.body) as Map<String, dynamic>;
     } else {
       final response = await _post(
         Uri.parse('https://github.com/login/oauth/access_token'),
-        headers: const {'Accept': 'application/json'},
-        body: {
-          'client_id': clientId,
-          'device_code': deviceCode,
-          'grant_type': 'urn:ietf:params:oauth:grant-type:device_code',
-        },
+        headers: const {'Accept': 'application/json', 'Content-Type': 'application/json'},
+        body: payload,
       );
       data = jsonDecode(response.body) as Map<String, dynamic>;
     }
-    final token = data['access_token'] as String?;
-    if (token != null && token.isNotEmpty) return token;
 
-    switch (data['error']) {
+    final token = data['access_token'] as String?;
+    if (token != null && token.isNotEmpty) return DevicePollResult.token(token);
+
+    final error = data['error']?.toString() ?? '';
+    final description = data['error_description']?.toString() ?? '';
+    switch (error) {
       case 'authorization_pending':
+        return const DevicePollResult.pending();
       case 'slow_down':
-        return null;
+        return const DevicePollResult.pending(slowDown: true);
       case 'expired_token':
         throw Exception('The device code expired. Please restart sign-in.');
       case 'access_denied':
         throw Exception('Authorization was cancelled.');
       default:
         throw Exception(
-          data['error_description']?.toString() ?? 'OAuth device flow failed.',
+          description.isNotEmpty
+              ? description
+              : (error.isNotEmpty ? error : 'OAuth device flow failed.'),
         );
     }
   }

@@ -110,6 +110,50 @@ def main():
         "</resources>\n"
     )
 
+    # Branded launch screen: the same corner colour as the icon, with the
+    # foreground centred, so the first frame is never a white flash.
+    (values / "reve_colors.xml").write_text(
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        "<resources>\n"
+        f'    <color name="reve_launch_background">{hex_fill}</color>\n'
+        "</resources>\n"
+    )
+    launch = (
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<layer-list xmlns:android="http://schemas.android.com/apk/res/android">\n'
+        '    <item android:drawable="@color/reve_launch_background" />\n'
+        "    <item>\n"
+        "        <bitmap\n"
+        '            android:gravity="center"\n'
+        '            android:src="@mipmap/ic_launcher_foreground" />\n'
+        "    </item>\n"
+        "</layer-list>\n"
+    )
+    for folder in ("drawable", "drawable-v21"):
+        target = android / folder
+        target.mkdir(parents=True, exist_ok=True)
+        (target / "launch_background.xml").write_text(launch)
+    for folder, parent in (
+        ("values-v31", "@android:style/Theme.Light.NoTitleBar"),
+        ("values-night-v31", "@android:style/Theme.Black.NoTitleBar"),
+    ):
+        target = android / folder
+        target.mkdir(parents=True, exist_ok=True)
+        (target / "styles.xml").write_text(
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            "<resources>\n"
+            f'    <style name="LaunchTheme" parent="{parent}">\n'
+            '        <item name="android:windowBackground">@drawable/launch_background</item>\n'
+            f'        <item name="android:windowSplashScreenBackground">@color/reve_launch_background</item>\n'
+            '        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>\n'
+            '        <item name="android:postSplashScreenTheme">@style/NormalTheme</item>\n'
+            "    </style>\n"
+            f'    <style name="NormalTheme" parent="{parent}">\n'
+            '        <item name="android:windowBackground">?android:colorBackground</item>\n'
+            "    </style>\n"
+            "</resources>\n"
+        )
+
     icons = ROOT / "web" / "icons"
     icons.mkdir(parents=True, exist_ok=True)
     for name, size in WEB.items():

@@ -268,7 +268,9 @@ class _AccountsScreenState extends State<AccountsScreen> {
   Future<void> _startDeviceFlow() async {
     final provider = context.read<ReveProvider>();
     final clientId = provider.oauthClientId;
-    final backend = provider.oauthBackend;
+    // Native builds talk to GitHub directly. Browsers need the broker because
+    // GitHub sends no CORS headers for the device-code endpoints.
+    final backend = AppConfig.deviceFlowBackend ?? '';
     if (clientId.isEmpty) {
       _snack('This build has no OAuth client ID baked in');
       return;
@@ -299,49 +301,85 @@ class _AccountsScreenState extends State<AccountsScreen> {
     ).catchError((_) => false);
     if (!mounted) return;
 
+    final expiresAt =
+        DateTime.now().add(Duration(seconds: auth.expiresInSeconds));
+    var interval = auth.intervalSeconds < 5 ? 5 : auth.intervalSeconds;
     var cancelled = false;
     var busy = false;
+    var status = 'Waiting for authorization… this closes automatically.';
     Timer? timer;
+    late StateSetter setDialogState;
+    late BuildContext dialogContext;
+
+    Future<void> poll() async {
+      if (busy || cancelled) return;
+      busy = true;
+      try {
+        if (DateTime.now().isAfter(expiresAt)) {
+          throw Exception('The device code expired. Please start sign-in again.');
+        }
+        final result = await GithubService.pollDeviceFlow(
+          clientId,
+          auth.deviceCode,
+          backend: backend.isEmpty ? null : backend,
+        );
+        if (cancelled) return;
+        if (result.hasToken) {
+          cancelled = true;
+          timer?.cancel();
+          final token = result.token!;
+          if (dialogContext.mounted) Navigator.of(dialogContext).pop();
+          final ok = await provider.addAccount(token, 'oauth');
+          if (!mounted) return;
+          _snack(ok
+              ? 'Connected as @${provider.activeAccount?.username ?? ''}'
+              : (provider.errorMessage ?? 'Could not connect'));
+          if (ok && mounted) Navigator.of(this.context).maybePop();
+          return;
+        }
+        if (result.slowDown) {
+          // GitHub asks for +5 seconds whenever the client polls too fast.
+          // Keep the slower pace; polling at the old speed after a slow_down
+          // can make GitHub answer slow_down forever and never hand over the
+          // token, even after the user approved.
+          interval += 5;
+          status = 'GitHub asked to slow down — next check in ${interval}s.';
+        } else {
+          status = 'Waiting for authorization… this closes automatically.';
+        }
+        if (!cancelled && dialogContext.mounted) setDialogState(() {});
+      } catch (e) {
+        cancelled = true;
+        timer?.cancel();
+        if (dialogContext.mounted) Navigator.of(dialogContext).pop();
+        if (mounted) _snack(e.toString());
+        return;
+      } finally {
+        busy = false;
+      }
+      if (!cancelled && dialogContext.mounted) {
+        timer?.cancel();
+        timer = Timer(Duration(seconds: interval), poll);
+      }
+    }
+
+    void checkNow() {
+      if (cancelled) return;
+      timer?.cancel();
+      timer = null;
+      poll();
+    }
 
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (dialogContext) {
+      builder: (context) {
+        dialogContext = context;
         return StatefulBuilder(
           builder: (context, setDialogState) {
-            Future<void> poll() async {
-              if (busy || cancelled) return;
-              busy = true;
-              try {
-                final token = await GithubService.pollDeviceFlow(
-                  clientId,
-                  auth.deviceCode,
-                  backend: backend.isEmpty ? null : backend,
-                );
-                if (token != null && dialogContext.mounted) {
-                  timer?.cancel();
-                  Navigator.of(dialogContext).pop();
-                  final ok = await provider.addAccount(token, 'oauth');
-                  if (!mounted) return;
-                  _snack(ok
-                      ? 'Connected as @${provider.activeAccount?.username ?? ''}'
-                      : (provider.errorMessage ?? 'Could not connect'));
-                  if (ok && mounted) Navigator.of(this.context).maybePop();
-                }
-              } catch (e) {
-                timer?.cancel();
-                if (dialogContext.mounted) Navigator.of(dialogContext).pop();
-                if (mounted) _snack(e.toString());
-              } finally {
-                busy = false;
-              }
-            }
-
-            if (timer == null) {
-              timer = Timer.periodic(
-                Duration(seconds: auth.intervalSeconds < 5 ? 5 : auth.intervalSeconds),
-                (_) => poll(),
-              );
+            setDialogState = setDialogState;
+            if (timer == null && !cancelled && !busy) {
+              timer = Timer(Duration(seconds: interval), poll);
             }
 
             return AlertDialog(
@@ -383,9 +421,14 @@ class _AccountsScreenState extends State<AccountsScreen> {
                       _snack('Code copied');
                     },
                   ),
+                  TextButton.icon(
+                    icon: const Icon(Icons.refresh, size: 16),
+                    label: const Text('I approved — check now'),
+                    onPressed: checkNow,
+                  ),
                   const SizedBox(height: 6),
                   Text(
-                    'Waiting for authorization… this closes automatically.',
+                    status,
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 12,
@@ -399,7 +442,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
                   onPressed: () {
                     cancelled = true;
                     timer?.cancel();
-                    Navigator.of(dialogContext).pop();
+                    if (dialogContext.mounted) Navigator.of(dialogContext).pop();
                   },
                   child: const Text('Cancel'),
                 ),

@@ -1,13 +1,30 @@
-# reve
+<p align="center">
+  <img src="assets/icon-192.png" width="112" height="112" alt="reve app icon">
+</p>
 
-**Turn GitHub repositories into your own cloud drive.**
+<h1 align="center">reve</h1>
+
+<p align="center"><strong>Turn GitHub repositories into your own cloud drive.</strong></p>
+
+<p align="center">
+  <a href="https://peakism-co.github.io/Reve/"><img src="https://img.shields.io/badge/web-live-2ea44f?style=for-the-badge&logo=githubpages&logoColor=white" alt="Web app live"></a>
+  <a href="https://github.com/peakism-co/Reve/releases"><img src="https://img.shields.io/github/v/release/peakism-co/Reve?include_prereleases&style=for-the-badge&label=release&logo=github" alt="Latest release"></a>
+  <a href="https://github.com/peakism-co/Reve/releases"><img src="https://img.shields.io/github/downloads/peakism-co/Reve/total?style=for-the-badge&label=downloads" alt="Downloads"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/peakism-co/Reve?style=for-the-badge&label=license" alt="License"></a>
+  <a href="https://github.com/peakism-co/Reve/stargazers"><img src="https://img.shields.io/github/stars/peakism-co/Reve?style=for-the-badge&logo=github&label=stars" alt="Stars"></a>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/platform-web%20%7C%20android-3ddc84?style=for-the-badge&logo=android&logoColor=white" alt="Platform: web and Android">
+  <img src="https://img.shields.io/badge/Flutter-3.x-02569B?style=for-the-badge&logo=flutter&logoColor=white" alt="Built with Flutter">
+</p>
 
 reve is a free file manager that uses your GitHub repositories as storage. Your
 files live in your own repos, not on a reve server. Use the web app in any
 browser, or install the Android app for large files, photo backup and an
 encrypted Vault.
 
-[**Open the web app**](https://peakism-co.github.io/Reve/) · [**Download for Android**](https://github.com/peakism-co/Reve/releases) · [GPL-3.0 license](LICENSE)
+[**Open the web app**](https://peakism-co.github.io/Reve/) · [**Download for Android**](https://github.com/peakism-co/Reve/releases)
 
 ---
 
