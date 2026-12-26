@@ -34,7 +34,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           # Tags decide the next build number, so the whole tag list is needed.
           fetch-depth: 0
@@ -91,13 +91,13 @@ jobs:
           echo "building $version $channel #$build (code $code, tag $tag)"
 
       - name: Set up Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
 
       - name: Set up Flutter
-        uses: subosito/flutter-action@v2
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           channel: stable
           cache: true
@@ -146,7 +146,7 @@ jobs:
           if 'pluginManagement {' in cfg and 'mavenCentral()' not in cfg:
               cfg = cfg.replace(
                   'pluginManagement {\n',
-                  'pluginManagement {\n    repositories {\n        maven { url = uri("https://maven.aliyun.com/repository/public") }\n        google()\n        mavenCentral()\n        gradlePluginPortal()\n    }\n',
+                  'pluginManagement {\n    repositories {\n        google()\n        mavenCentral()\n        gradlePluginPortal()\n    }\n',
                   1,
               )
               settings.write_text(cfg)
@@ -204,19 +204,60 @@ jobs:
       - name: Restore the release signing key
         # Every APK signed by this job must use the same key, otherwise Android
         # refuses to install a new build over the old one ("app not installed").
-        # The key lives in a repository secret and is written where AGP's default
-        # debug signing config looks for it.
+        # Preferred: a real release keystore from the repository secrets, wired
+        # into a release signing config. Legacy fallback: the old debug.keystore
+        # (storepass "android") so existing pipelines keep building; set
+        # ANDROID_KEYSTORE_PASSWORD to switch to a managed keystore.
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           if [ -z "${KEYSTORE_B64:-}" ]; then
             echo "::error::ANDROID_KEYSTORE_B64 is not set — without it every run signs with a new key and upgrades break."
             exit 1
           fi
-          mkdir -p "$HOME/.android"
-          printf '%s' "$KEYSTORE_B64" | base64 -d > "$HOME/.android/debug.keystore"
-          ls -l "$HOME/.android/debug.keystore"
+          if [ -n "${KEYSTORE_PASSWORD:-}" ]; then
+            echo "Using the release keystore from secrets."
+            keystore="$RUNNER_TEMP/reve-release.keystore"
+            mkdir -p "$(dirname "$keystore")"
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$keystore"
+            chmod 600 "$keystore"
+            {
+              echo "REVE_KEYSTORE_FILE=$keystore"
+              echo "REVE_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+              echo "REVE_KEY_ALIAS=${KEY_ALIAS:-reve}"
+              echo "REVE_KEY_PASSWORD=${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
+            } >> "$GITHUB_ENV"
+            python3 - <<'PY'
+          import pathlib
+          p = pathlib.Path('android/app/build.gradle.kts')
+          s = p.read_text()
+          signing = '''    signingConfigs {
+                  create("release") {
+                      storeFile = file(System.getenv("REVE_KEYSTORE_FILE") ?: "missing")
+                      storePassword = System.getenv("REVE_KEYSTORE_PASSWORD")
+                      keyAlias = System.getenv("REVE_KEY_ALIAS")
+                      keyPassword = System.getenv("REVE_KEY_PASSWORD")
+                  }
+              }
+          '''
+          if 'signingConfigs' not in s:
+              s = s.replace('    buildTypes {\n', signing + '    buildTypes {\n', 1)
+          s = s.replace('signingConfig = signingConfigs.getByName("debug")',
+                        'signingConfig = signingConfigs.getByName("release")')
+          if 'signingConfigs.getByName("release")' not in s:
+              raise SystemExit('Could not wire the release signing config into build.gradle.kts')
+          p.write_text(s)
+          PY
+          else
+            echo "::warning::ANDROID_KEYSTORE_PASSWORD is not set — signing with the legacy debug keystore. Set the release keystore secrets for production builds."
+            mkdir -p "$HOME/.android"
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$HOME/.android/debug.keystore"
+            ls -l "$HOME/.android/debug.keystore"
+          fi
 
       - name: Build split APKs
         # --build-name/--build-number override pubspec.yaml, so a build can carry
@@ -242,13 +283,18 @@ jobs:
           # it back instead of advertising a number no APK carries.
           aapt=$(ls "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/build-tools/*/aapt2 | tail -1)
           : > out/codes.txt
+          : > out/SHA256SUMS
           for apk in build/app/outputs/flutter-apk/app-*-release.apk; do
             abi=$(basename "$apk" -release.apk)
             abi=${abi#app-}
-            cp "$apk" "out/reve-${version}-${channel}-${build}-${abi}.apk"
+            name="reve-${version}-${channel}-${build}-${abi}.apk"
+            cp "$apk" "out/$name"
             code=$("$aapt" dump badging "$apk" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")
             test -n "$code"
-            echo "$abi $code" >> out/codes.txt
+            hash=$(sha256sum "out/$name" | awk '{print $1}')
+            test -n "$hash"
+            echo "$hash  $name" >> out/SHA256SUMS
+            echo "$abi $code $hash" >> out/codes.txt
           done
           test "$(ls -1 out/*.apk | wc -l)" -eq 3
 
@@ -338,16 +384,16 @@ jobs:
             printf '**reve %s · %s #%s**\n\n' "$version" "$CHANNEL" "$build"
             if [ -s summary.md ]; then cat summary.md; echo; fi
             printf "Split APKs: install the one that matches your phone's CPU.\n\n"
-            printf '| APK | Version code | Use it for |\n'
-            printf '| --- | --- | --- |\n'
-            while read -r abi code; do
+            printf '| APK | Version code | SHA-256 | Use it for |\n'
+            printf '| --- | --- | --- | --- |\n'
+            while read -r abi code hash; do
               case "$abi" in
                 arm64-v8a) use='almost every phone from ~2016 on' ;;
                 armeabi-v7a) use='older 32-bit phones' ;;
                 x86_64) use='emulators and Intel tablets' ;;
                 *) use='' ;;
               esac
-              printf '| `%s` | `%s` | %s |\n' "$abi" "$code" "$use"
+              printf '| `%s` | `%s` | `%s` | %s |\n' "$abi" "$code" "$hash" "$use"
             done < out/codes.txt
             printf '\nSigning certificate SHA-256: `%s`\n' "$(cat out/fingerprint.txt)"
           } > notes.md
@@ -358,4 +404,4 @@ jobs:
           else
             flags+=(--prerelease)
           fi
-          gh release create "$tag" out/*.apk "${flags[@]}"
+          gh release create "$tag" out/*.apk out/SHA256SUMS "${flags[@]}"

@@ -198,13 +198,14 @@ Both implementations follow the same contract:
 | `GET /api/oauth?action=health` | `{ok:true}` |
 
 `state` is `base64url({o,n,e})` + `.` + `HMAC-SHA256` keyed with
-`GITHUB_CLIENT_SECRET`, valid for 10 minutes.
+`GITHUB_CLIENT_SECRET`, valid for 10 minutes, and it can be used once.
 
 **Device flow needs no secret at all** — only the public client ID. A broker
 deployed for device codes alone can run with `GITHUB_CLIENT_ID` only; the
 popup flow additionally needs `GITHUB_CLIENT_SECRET`. When `GITHUB_CLIENT_ID`
 is set, the broker refuses other client IDs so it cannot be used as an open
-relay.
+relay. Every endpoint is rate limited per client IP, and the only scope it
+asks for is `OAUTH_SCOPE` (default `repo`).
 
 ### Option A — Cloudflare Worker
 
@@ -221,8 +222,11 @@ npx wrangler deploy
 Then set the OAuth App **Authorization callback URL** to
 `https://reve-oauth.<your-subdomain>.workers.dev/api/oauth`.
 
-Optional: `ALLOWED_ORIGINS=https://you.github.io` to restrict which origins may
-use the broker (defaults to `*`).
+Set `ALLOWED_ORIGINS=https://you.github.io` (comma separated) to list the origins
+that may call the broker from a browser. With no value, only the broker's own
+origin is allowed, so a same-origin Vercel deploy works without extra config.
+Native clients send no `Origin` header and are still accepted. `ALLOWED_ORIGINS=*`
+still works, but it opens the broker to any website; use it only for testing.
 
 ### Option B — Vercel
 
@@ -308,20 +312,27 @@ would refuse to install it over them. `1.0.0-beta.001` therefore becomes
 2.1e9 ceiling.
 
 - Optional repository variable `OAUTH_CLIENT_ID` enables the device flow.
-- Required repository secret `ANDROID_KEYSTORE_B64`: a base64 PKCS12 keystore
-  written to `~/.android/debug.keystore` before the build. Every release must be
-  signed with the **same** key, otherwise Android rejects the new APK over the
-  old one with "app not installed". The workflow publishes the signing
-  certificate's SHA-256 in the release notes, so a mismatch is visible at a
-  glance. Create the key once:
+- Required repository secret `ANDROID_KEYSTORE_B64`: a base64 PKCS12 release
+  keystore. Every release must be signed with the **same** key, otherwise
+  Android rejects the new APK over the old one with "app not installed". The
+  workflow publishes each APK's SHA-256 and the signing certificate's SHA-256
+  in the release notes, so a mismatch is visible at a glance. Create the key
+  once and store it in the repository secrets:
 
   ```bash
-  keytool -genkeypair -keystore debug.keystore -storetype PKCS12 \
-    -storepass android -keypass android -alias androiddebugkey \
-    -keyalg RSA -keysize 2048 -validity 10950 \
-    -dname "CN=Android Debug,O=Android,C=US"
-  base64 -w0 debug.keystore   # → ANDROID_KEYSTORE_B64
+  keytool -genkeypair -keystore reve-release.jks -storetype PKCS12 \
+    -storepass '<strong password>' -keypass '<strong password>' \
+    -alias reve -keyalg RSA -keysize 4096 -validity 10950 \
+    -dname "CN=reve,O=Peakism,C=US"
+  base64 -w0 reve-release.jks   # → ANDROID_KEYSTORE_B64
   ```
+
+  Also set `ANDROID_KEYSTORE_PASSWORD` (store password), `ANDROID_KEY_ALIAS`
+  (`reve`) and `ANDROID_KEY_PASSWORD` (key password). With those secrets the
+  workflow adds a proper `release` signing config and signs with it. Without
+  `ANDROID_KEYSTORE_PASSWORD` it falls back to the legacy debug keystore
+  (password `android`) and prints a warning. Switching to a new keystore means
+  existing installs need one uninstall; keep the same key afterwards.
 
   Keep that keystore: losing it means every later release needs another
   uninstall. Builds published before the key existed were signed with a
@@ -389,10 +400,13 @@ start-up and on every refresh. When something newer exists, a snackbar offers
 
 Comparison is semver first, then channel (alpha < beta < stable), then build
 number, so a stable `1.0.0` beats `1.0.0-beta.004`, which beats
-`1.0.0-alpha.004`. *Download* opens the release page in the browser; pick the
-APK that matches the phone's CPU and it installs over the current build without
-touching accounts, as long as both builds were signed with the same key (see
-`ANDROID_KEYSTORE_B64` above).
+`1.0.0-alpha.004`. **Download & install** streams the APK for the phone's CPU,
+shows the downloaded / total MB and percent on the button and bar, verifies the
+APK against the release's `SHA256SUMS` file, and then hands it to Android's
+installer. The hash is computed while the bytes stream in; a missing checksum,
+a wrong hash or a URL outside the project's GitHub releases stops the install.
+The APK installs over the current build without touching accounts, as long as
+both builds were signed with the same key (see the signing secrets above).
 
 `index.html` stays a single static file; the update check lives only in the
 Flutter app.
@@ -418,8 +432,23 @@ existing blob by looking up its SHA (409 → retry). Folders are real folders:
 
 ## Security
 
-- Tokens are stored **locally only** — `localStorage` (web) or app-private
-  storage (Flutter/Hive). They are not encrypted at rest on either platform.
+- Tokens are stored **locally only** — `localStorage` (web), the browser's Hive
+  store (Flutter web), or the platform keystore via `flutter_secure_storage`
+  (Android/iOS, desktop). The web client cannot use a keystore; its tokens rely
+  on the page's strict Content-Security-Policy and on removing inline event
+  handlers, so repository file names can never run as script.
+- The web app runs under a strict Content-Security-Policy: only its single
+  script, allowed by SHA-256 hash, may run. If you edit the script in
+  `index.html`, run `python3 tools/update_csp_hash.py` to update the policy.
+- Vault files use AES-256-GCM with a random nonce per file. The content key is
+  wrapped with a PBKDF2-HMAC-SHA256 key from the passphrase and with the
+  32-byte recovery key, so either secret opens the file. The header is
+  authenticated too, so a changed file fails the integrity check.
+- Update APKs are installed only from `github.com/peakism-co/Reve/releases` and
+  only when their SHA-256 matches the release's `SHA256SUMS` asset.
+- OAuth brokers check the request origin, allow only the configured client ID
+  and scope, sign and expire state, use each state once, rate limit per IP, and
+  embed their hand-off page JSON with `<` escaped under a nonce CSP.
 - All traffic goes directly to `api.github.com` (plus the optional OAuth broker
   you deploy yourself).
 - Use fine-grained tokens limited to storage repositories, and revoke them when

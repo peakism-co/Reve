@@ -4,7 +4,8 @@
 #   wrangler login
 #   wrangler secret put GITHUB_CLIENT_ID      # required (device flow + popup)
 #   wrangler secret put GITHUB_CLIENT_SECRET  # popup flow only
-#   wrangler secret put ALLOWED_ORIGINS       # optional: https://you.github.io
+#   wrangler secret put ALLOWED_ORIGINS       # optional: https://you.github.io (default: worker's own origin)
+#   wrangler secret put OAUTH_SCOPE           # optional: only `repo` is allowed unless changed here
 #   wrangler deploy
 #
 # Device flow needs no client secret. Only the web popup flow does.
@@ -16,9 +17,10 @@ name = "reve-oauth"
 main = "src/index.js"
 compatibility_date = "2026-03-01"
 
-# Bare origins, no trailing slash. The web app is served from both URLs, so
-# both must be listed or the browser will refuse the response.
+# Bare origins, no trailing slash. Only these origins may call the broker from
+# a browser. Native clients send no Origin header and are still accepted.
 [vars]
 ALLOWED_ORIGINS = "https://peakism-co.github.io"
+OAUTH_SCOPE = "repo"
 
 # Secrets are set with `wrangler secret put`, never committed here.

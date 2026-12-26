@@ -5,6 +5,7 @@ import 'updater.dart';
 
 Future<String> downloadApk(
   UpdateAsset asset, {
+  required String expectedSha256,
   void Function(double? fraction, int loaded)? onProgress,
 }) async {
   throw UnsupportedError('Updates can only be installed from the app.');

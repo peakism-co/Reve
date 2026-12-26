@@ -26,8 +26,19 @@
  *
  * Environment variables (Vercel → Project → Settings → Environment Variables):
  *   GITHUB_CLIENT_ID      required
- *   GITHUB_CLIENT_SECRET  required
- *   ALLOWED_ORIGINS       optional, comma separated. Defaults to '*'.
+ *   GITHUB_CLIENT_SECRET  required (popup flow only; device flow needs the id only)
+ *   ALLOWED_ORIGINS       optional, comma separated. Defaults to the request's
+ *                         own origin (same-origin deploys work with no config).
+ *   OAUTH_SCOPE           optional, defaults to `repo`. The only scope this
+ *                         broker will ever ask GitHub for.
+ *
+ * Security notes:
+ *   - Browser requests are accepted only from an allowed Origin. Native clients
+ *     send no Origin header and are still allowed (they need no CORS).
+ *   - `state` is HMAC-signed, short-lived and single-use.
+ *   - Every endpoint is rate limited per client IP (best effort per instance).
+ *   - The sign-in hand-off page embeds JSON with `<` escaped and runs under a
+ *     nonce-based Content-Security-Policy.
  *
  * Copyright (C) 2026  Peakism — GPL-3.0-only
  */
@@ -36,6 +47,13 @@ const GH_AUTHORIZE = 'https://github.com/login/oauth/authorize';
 const GH_TOKEN = 'https://github.com/login/oauth/access_token';
 const GH_DEVICE_CODE = 'https://github.com/login/device/code';
 const STATE_TTL_MS = 10 * 60 * 1000;
+
+const RATE_LIMIT = 60; // requests per window per IP
+const RATE_WINDOW_MS = 60 * 1000;
+const rateBuckets = new Map();
+
+/** Signatures already used by a callback. A state can be consumed once. */
+const usedStates = new Map();
 
 const enc = encodeURIComponent;
 
@@ -49,10 +67,15 @@ function fromBase64url(str) {
   return Buffer.from(str.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
 }
 
+function randomNonce() {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return base64url(bytes);
+}
+
 async function sign(payload, secret) {
   const key = await crypto.subtle.importKey(
-    'raw',
-    new TextEncoder().encode(secret),
+    'raw', new TextEncoder().encode(secret),
     { name: 'HMAC', hash: 'SHA-256' },
     false,
     ['sign'],
@@ -90,17 +113,88 @@ async function readState(state, secret) {
   return payload;
 }
 
-function allowedOrigins(env) {
-  const raw = (env.ALLOWED_ORIGINS || '*').trim();
-  if (raw === '*') return '*';
-  return raw.split(',').map((o) => o.trim().replace(/\/+$/, '')).filter(Boolean);
+/* A callback state may be used once. The map is per serverless instance, so it
+   is a best-effort replay guard, never the only defence: the signature and the
+   10-minute expiry still hold. */
+function consumeState(sig) {
+  const now = Date.now();
+  if (usedStates.size > 5000) {
+    for (const [key, exp] of usedStates) if (exp <= now) usedStates.delete(key);
+  }
+  if (usedStates.has(sig)) return false;
+  usedStates.set(sig, now + STATE_TTL_MS);
+  return true;
 }
 
+function rateLimited(ip) {
+  const now = Date.now();
+  if (rateBuckets.size > 5000) {
+    for (const [key, bucket] of rateBuckets) if (bucket.reset <= now) rateBuckets.delete(key);
+  }
+  let bucket = rateBuckets.get(ip);
+  if (!bucket || bucket.reset <= now) {
+    bucket = { count: 0, reset: now + RATE_WINDOW_MS };
+    rateBuckets.set(ip, bucket);
+  }
+  bucket.count += 1;
+  return bucket.count > RATE_LIMIT;
+}
+
+function clientIp(req) {
+  const forwarded = (req.headers['x-forwarded-for'] || '').toString().split(',')[0].trim();
+  return forwarded || (req.socket && req.socket.remoteAddress) || 'unknown';
+}
+
+function normalizeOrigin(value) {
+  if (typeof value !== 'string') return '';
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return '';
+    return url.origin.toLowerCase();
+  } catch (_) {
+    return '';
+  }
+}
+
+/**
+ * Allowed origins as a list, or '*' when the operator explicitly asked for it.
+ * With no ALLOWED_ORIGINS set, only the broker's own origin is allowed, so a
+ * same-origin Vercel deploy works out of the box while other sites are refused.
+ */
+function allowedOrigins(env, requestOrigin) {
+  const raw = (env.ALLOWED_ORIGINS || '').trim();
+  if (raw === '*') return '*';
+  if (!raw) return [normalizeOrigin(requestOrigin)].filter(Boolean);
+  return raw.split(',').map((o) => normalizeOrigin(o.trim())).filter(Boolean);
+}
+
+function originAllowed(env, origin, requestOrigin) {
+  const allowed = allowedOrigins(env, requestOrigin);
+  if (allowed === '*') return true;
+  return Boolean(origin) && allowed.includes(normalizeOrigin(origin));
+}
+
+/** Value for Access-Control-Allow-Origin, or '' when the origin is refused. */
 function corsOrigin(req, env) {
-  const allowed = allowedOrigins(env);
-  const origin = (req.headers.origin || '').replace(/\/+$/, '');
-  if (allowed === '*') return origin || '*';
-  return allowed.includes(origin) ? origin : allowed[0] || '';
+  const origin = normalizeOrigin(req.headers.origin || '');
+  if (!origin) return '';
+  const requestOrigin = req.headers.host ? `https://${req.headers.host}` : '';
+  return originAllowed(env, origin, requestOrigin) ? origin : '';
+}
+
+function applyCors(req, res, env) {
+  const allowed = corsOrigin(req, env);
+  if (allowed) {
+    res.setHeader('Access-Control-Allow-Origin', allowed);
+    res.setHeader('Vary', 'Origin');
+  }
+  return allowed;
+}
+
+function scopeAllowed(env, requested) {
+  const allowed = (env.OAUTH_SCOPE || 'repo').trim() || 'repo';
+  if (!requested) return allowed;
+  return requested === allowed ? allowed : null;
 }
 
 async function exchangeCode(code, redirectUri, env) {
@@ -122,11 +216,11 @@ async function exchangeCode(code, redirectUri, env) {
   return data;
 }
 
-async function deviceStart(clientId, scope, env) {
+async function deviceStart(clientId, scope) {
   const res = await fetch(GH_DEVICE_CODE, {
     method: 'POST',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ client_id: clientId, scope: scope || 'repo' }),
+    body: JSON.stringify({ client_id: clientId, scope }),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok || data.error) {
@@ -141,7 +235,7 @@ async function deviceStart(clientId, scope, env) {
   };
 }
 
-async function devicePoll(clientId, deviceCode, env) {
+async function devicePoll(clientId, deviceCode) {
   const res = await fetch(GH_TOKEN, {
     method: 'POST',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
@@ -180,10 +274,23 @@ function readJsonBody(body) {
   }
 }
 
-function handoffHtml({ token, error, nonce, origin }) {
-  const payload = JSON.stringify({ type: 'reve:oauth', token: token || '', error: error || '', state: nonce || '' });
-  const target = JSON.stringify(origin || '');
-  const safeToken = JSON.stringify(token || '');
+/**
+ * JSON that is safe inside an inline <script>. JSON.stringify leaves `<` alone,
+ * so a value containing `</script>` would end the script element early.
+ */
+function scriptJson(value) {
+  return JSON.stringify(value)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
+function handoffHtml({ token, error, nonce, origin, cspNonce }) {
+  const payload = scriptJson({ type: 'reve:oauth', token: token || '', error: error || '', state: nonce || '' });
+  const target = scriptJson(origin || '');
+  const safeToken = scriptJson(token || '');
   return `<!doctype html>
 <meta charset="utf-8">
 <meta name="referrer" content="no-referrer">
@@ -210,7 +317,7 @@ function handoffHtml({ token, error, nonce, origin }) {
   </div>
   <div class="err" id="err" hidden></div>
 </div>
-<script>
+<script nonce="${cspNonce}">
   var message = ${payload};
   var targetOrigin = ${target};
   var token = ${safeToken};
@@ -240,6 +347,23 @@ function handoffHtml({ token, error, nonce, origin }) {
 </script>`;
 }
 
+function htmlHeaders(cspNonce) {
+  return {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'Referrer-Policy': 'no-referrer',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${cspNonce}'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+  };
+}
+
+function sendHandoff(res, status, fields, env) {
+  const cspNonce = randomNonce();
+  res.status(status);
+  for (const [key, value] of Object.entries(htmlHeaders(cspNonce))) res.setHeader(key, value);
+  return res.send(handoffHtml({ ...fields, cspNonce }));
+}
+
 module.exports = async function handler(req, res) {
   const env = process.env;
   const url = new URL(req.url, `https://${req.headers.host || 'localhost'}`);
@@ -249,8 +373,14 @@ module.exports = async function handler(req, res) {
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('X-Content-Type-Options', 'nosniff');
 
+  if (rateLimited(clientIp(req))) {
+    res.setHeader('Retry-After', String(Math.ceil(RATE_WINDOW_MS / 1000)));
+    return res.status(429).json({ error: 'Too many requests, please slow down.' });
+  }
+
   if (req.method === 'OPTIONS') {
-    res.setHeader('Access-Control-Allow-Origin', corsOrigin(req, env));
+    const allowed = applyCors(req, res, env);
+    if (!allowed) return res.status(204).end();
     res.setHeader('Access-Control-Allow-Methods', 'POST, GET, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
     res.setHeader('Access-Control-Max-Age', '86400');
@@ -259,6 +389,7 @@ module.exports = async function handler(req, res) {
 
   const configured = Boolean(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET);
   const callbackUri = `${url.origin}/api/oauth`;
+  const requestOrigin = url.origin;
 
   try {
     /* ---------- health ---------- */
@@ -268,14 +399,19 @@ module.exports = async function handler(req, res) {
 
     /* ---------- device flow: start ---------- */
     if (req.method === 'GET' && q.get('action') === 'device_start') {
-      res.setHeader('Access-Control-Allow-Origin', corsOrigin(req, env));
+      const allowed = applyCors(req, res, env);
+      if (req.headers.origin && !allowed) {
+        return res.status(403).json({ error: 'Origin not allowed' });
+      }
       const clientId = q.get('client_id') || env.GITHUB_CLIENT_ID || '';
       if (!clientId) return res.status(400).json({ error: 'client_id is required' });
       if (!clientIdAllowed(clientId, env)) {
         return res.status(403).json({ error: 'This broker only serves the configured GITHUB_CLIENT_ID' });
       }
+      const scope = scopeAllowed(env, q.get('scope'));
+      if (!scope) return res.status(400).json({ error: 'Requested scope is not allowed' });
       try {
-        return res.status(200).json(await deviceStart(clientId, q.get('scope') || 'repo', env));
+        return res.status(200).json(await deviceStart(clientId, scope));
       } catch (e) {
         return res.status(400).json({ error: deviceErrorHint(e.message) });
       }
@@ -287,19 +423,26 @@ module.exports = async function handler(req, res) {
         return res.status(500).json({ error: 'Server is missing GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET' });
       }
       const clientId = q.get('client_id') || env.GITHUB_CLIENT_ID;
-      const origin = (q.get('origin') || '').replace(/\/+$/, '');
+      if (!clientIdAllowed(clientId, env)) {
+        return res.status(403).json({ error: 'This broker only serves the configured GITHUB_CLIENT_ID' });
+      }
+      const origin = normalizeOrigin(q.get('origin') || '');
       const nonce = q.get('nonce') || '';
       if (!origin || !nonce) return res.status(400).json({ error: 'origin and nonce are required' });
 
-      const allow = allowedOrigins(env);
-      if (allow !== '*' && !allow.includes(origin)) {
-        return res.status(403).json({ error: `Origin ${origin} is not in ALLOWED_ORIGINS` });
+      if (req.headers.origin && normalizeOrigin(req.headers.origin) !== origin) {
+        return res.status(403).json({ error: 'Origin does not match the request' });
       }
+      if (!originAllowed(env, origin, requestOrigin)) {
+        return res.status(403).json({ error: `Origin ${origin} is not allowed` });
+      }
+      const scope = scopeAllowed(env, q.get('scope'));
+      if (!scope) return res.status(400).json({ error: 'Requested scope is not allowed' });
 
       const state = await makeState({ origin, nonce }, env.GITHUB_CLIENT_SECRET);
       const target = `${GH_AUTHORIZE}?client_id=${enc(clientId)}` +
         `&redirect_uri=${enc(callbackUri)}` +
-        `&scope=${enc(q.get('scope') || 'repo')}` +
+        `&scope=${enc(scope)}` +
         `&state=${enc(state)}`;
       res.setHeader('Location', target);
       return res.status(302).end();
@@ -307,27 +450,42 @@ module.exports = async function handler(req, res) {
 
     /* ---------- callback ---------- */
     if (req.method === 'GET' && q.get('code')) {
-      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      if (!configured) return res.status(500).json({ error: 'Server is not configured' });
+      const rawState = q.get('state');
       let state;
       try {
-        state = await readState(q.get('state'), env.GITHUB_CLIENT_SECRET);
+        state = await readState(rawState, env.GITHUB_CLIENT_SECRET);
       } catch (e) {
-        return res.status(400).send(handoffHtml({ error: e.message }));
+        return sendHandoff(res, 400, { error: e.message }, env);
+      }
+      if (!consumeState(rawState)) {
+        return sendHandoff(res, 400, { error: 'This sign-in link was already used, please retry' }, env);
+      }
+      const origin = normalizeOrigin(state.o);
+      if (!originAllowed(env, origin, requestOrigin)) {
+        return sendHandoff(res, 403, { error: 'Origin is not allowed' }, env);
       }
       if (q.get('error')) {
-        return res.status(200).send(handoffHtml({ error: q.get('error_description') || q.get('error'), nonce: state.n, origin: state.o }));
+        return sendHandoff(res, 200, {
+          error: q.get('error_description') || q.get('error'),
+          nonce: state.n,
+          origin,
+        }, env);
       }
       try {
         const data = await exchangeCode(q.get('code'), callbackUri, env);
-        return res.status(200).send(handoffHtml({ token: data.access_token, nonce: state.n, origin: state.o }));
+        return sendHandoff(res, 200, { token: data.access_token, nonce: state.n, origin }, env);
       } catch (e) {
-        return res.status(200).send(handoffHtml({ error: e.message, nonce: state.n, origin: state.o }));
+        return sendHandoff(res, 200, { error: e.message, nonce: state.n, origin }, env);
       }
     }
 
     /* ---------- JSON endpoints for native / browser clients ---------- */
     if (req.method === 'POST') {
-      res.setHeader('Access-Control-Allow-Origin', corsOrigin(req, env));
+      const allowed = applyCors(req, res, env);
+      if (req.headers.origin && !allowed) {
+        return res.status(403).json({ error: 'Origin not allowed' });
+      }
       const body = readJsonBody(req.body);
 
       // Device-flow polling needs no secret, only the public client id.
@@ -337,13 +495,13 @@ module.exports = async function handler(req, res) {
         if (!clientIdAllowed(clientId, env)) {
           return res.status(403).json({ error: 'This broker only serves the configured GITHUB_CLIENT_ID' });
         }
-        return res.status(200).json(await devicePoll(clientId, body.device_code, env));
+        return res.status(200).json(await devicePoll(clientId, body.device_code));
       }
 
       if (!configured) return res.status(500).json({ error: 'Server is not configured' });
       const code = body.code || q.get('code');
       if (!code) return res.status(400).json({ error: 'code or device_code is required' });
-      const data = await exchangeCode(code, body.redirect_uri || callbackUri, env);
+      const data = await exchangeCode(code, callbackUri, env);
       return res.status(200).json({
         access_token: data.access_token,
         token_type: data.token_type,

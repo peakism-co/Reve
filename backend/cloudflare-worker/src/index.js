@@ -16,6 +16,10 @@
  *   wrangler secret put GITHUB_CLIENT_SECRET
  * and optionally:
  *   wrangler secret put ALLOWED_ORIGINS     # https://me.github.io,https://reve.vercel.app
+ *   wrangler secret put OAUTH_SCOPE         # defaults to `repo`
+ *
+ * With no ALLOWED_ORIGINS, only the worker's own origin is served. Native
+ * clients send no Origin header and are allowed (rate limited per IP).
  *
  * Register  https://<worker-host>/api/oauth  as the OAuth App callback URL.
  *
@@ -26,6 +30,12 @@ const GH_AUTHORIZE = 'https://github.com/login/oauth/authorize';
 const GH_TOKEN = 'https://github.com/login/oauth/access_token';
 const GH_DEVICE_CODE = 'https://github.com/login/device/code';
 const STATE_TTL_MS = 10 * 60 * 1000;
+
+const RATE_LIMIT = 60; // requests per window per IP
+const RATE_WINDOW_MS = 60 * 1000;
+const rateBuckets = new Map();
+/** Signatures already used by a callback. A state can be consumed once. */
+const usedStates = new Map();
 
 const enc = encodeURIComponent;
 
@@ -46,10 +56,15 @@ function b64urlDecodeText(str) {
   return new TextDecoder().decode(bytes);
 }
 
+function randomNonce() {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return b64urlFromBytes(bytes);
+}
+
 async function sign(payload, secret) {
   const key = await crypto.subtle.importKey(
-    'raw',
-    new TextEncoder().encode(secret),
+    'raw', new TextEncoder().encode(secret),
     { name: 'HMAC', hash: 'SHA-256' },
     false,
     ['sign'],
@@ -82,17 +97,76 @@ async function readState(state, secret) {
   return payload;
 }
 
-function allowedOrigins(env) {
-  const raw = (env.ALLOWED_ORIGINS || '*').trim();
-  if (raw === '*') return '*';
-  return raw.split(',').map((o) => o.trim().replace(/\/+$/, '')).filter(Boolean);
+function consumeState(sig) {
+  const now = Date.now();
+  if (usedStates.size > 5000) {
+    for (const [key, exp] of usedStates) if (exp <= now) usedStates.delete(key);
+  }
+  if (usedStates.has(sig)) return false;
+  usedStates.set(sig, now + STATE_TTL_MS);
+  return true;
 }
 
+function rateLimited(ip) {
+  const now = Date.now();
+  if (rateBuckets.size > 5000) {
+    for (const [key, bucket] of rateBuckets) if (bucket.reset <= now) rateBuckets.delete(key);
+  }
+  let bucket = rateBuckets.get(ip);
+  if (!bucket || bucket.reset <= now) {
+    bucket = { count: 0, reset: now + RATE_WINDOW_MS };
+    rateBuckets.set(ip, bucket);
+  }
+  bucket.count += 1;
+  return bucket.count > RATE_LIMIT;
+}
+
+function normalizeOrigin(value) {
+  if (typeof value !== 'string') return '';
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return '';
+    return url.origin.toLowerCase();
+  } catch (_) {
+    return '';
+  }
+}
+
+/**
+ * Allowed origins as a list, or '*' when the operator explicitly asked for it.
+ * With no ALLOWED_ORIGINS set, only the worker's own origin is allowed.
+ */
+function allowedOrigins(env, requestOrigin) {
+  const raw = (env.ALLOWED_ORIGINS || '').trim();
+  if (raw === '*') return '*';
+  if (!raw) return [normalizeOrigin(requestOrigin)].filter(Boolean);
+  return raw.split(',').map((o) => normalizeOrigin(o.trim())).filter(Boolean);
+}
+
+function originAllowed(env, origin, requestOrigin) {
+  const allowed = allowedOrigins(env, requestOrigin);
+  if (allowed === '*') return true;
+  return Boolean(origin) && allowed.includes(normalizeOrigin(origin));
+}
+
+/** Value for Access-Control-Allow-Origin, or '' when the origin is refused. */
 function corsOrigin(request, env) {
-  const allowed = allowedOrigins(env);
-  const origin = (request.headers.get('Origin') || '').replace(/\/+$/, '');
-  if (allowed === '*') return origin || '*';
-  return allowed.includes(origin) ? origin : allowed[0] || '';
+  const origin = normalizeOrigin(request.headers.get('Origin') || '');
+  if (!origin) return '';
+  const requestOrigin = new URL(request.url).origin;
+  return originAllowed(env, origin, requestOrigin) ? origin : '';
+}
+
+function corsHeaders(request, env) {
+  const allowed = corsOrigin(request, env);
+  if (!allowed) return {};
+  return { 'Access-Control-Allow-Origin': allowed, Vary: 'Origin' };
+}
+
+function scopeAllowed(env, requested) {
+  const allowed = (env.OAUTH_SCOPE || 'repo').trim() || 'repo';
+  if (!requested) return allowed;
+  return requested === allowed ? allowed : null;
 }
 
 async function exchangeCode(code, redirectUri, env) {
@@ -118,7 +192,7 @@ async function deviceStart(clientId, scope) {
   const res = await fetch(GH_DEVICE_CODE, {
     method: 'POST',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ client_id: clientId, scope: scope || 'repo' }),
+    body: JSON.stringify({ client_id: clientId, scope }),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok || data.error) {
@@ -168,15 +242,30 @@ function json(body, status = 200, extra = {}) {
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
+      'Referrer-Policy': 'no-referrer',
       'X-Content-Type-Options': 'nosniff',
       ...extra,
     },
   });
 }
 
-function handoffHtml({ token, error, nonce, origin }) {
-  const payload = JSON.stringify({ type: 'reve:oauth', token: token || '', error: error || '', state: nonce || '' });
-  const target = JSON.stringify(origin || '');
+/**
+ * JSON that is safe inside an inline <script>. JSON.stringify leaves `<` alone,
+ * so a value containing `</script>` would end the script element early.
+ */
+function scriptJson(value) {
+  return JSON.stringify(value)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
+function handoffHtml({ token, error, nonce, origin, cspNonce }) {
+  const payload = scriptJson({ type: 'reve:oauth', token: token || '', error: error || '', state: nonce || '' });
+  const target = scriptJson(origin || '');
+  const safeToken = scriptJson(token || '');
   return `<!doctype html>
 <meta charset="utf-8">
 <meta name="referrer" content="no-referrer">
@@ -203,10 +292,10 @@ function handoffHtml({ token, error, nonce, origin }) {
   </div>
   <div class="err" id="err" hidden></div>
 </div>
-<script>
+<script nonce="${cspNonce}">
   var message = ${payload};
   var targetOrigin = ${target};
-  var token = ${JSON.stringify(token || '')};
+  var token = ${safeToken};
   var delivered = false;
   try {
     if (window.opener && !window.opener.closed) {
@@ -233,6 +322,20 @@ function handoffHtml({ token, error, nonce, origin }) {
 </script>`;
 }
 
+function handoffResponse(status, fields, env) {
+  const cspNonce = randomNonce();
+  return new Response(handoffHtml({ ...fields, cspNonce }), {
+    status,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'Referrer-Policy': 'no-referrer',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${cspNonce}'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+    },
+  });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -242,11 +345,22 @@ export default {
       return json({ error: 'Not found', hint: 'Use /api/oauth' }, 404);
     }
 
+    const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+    if (rateLimited(ip)) {
+      return json({ error: 'Too many requests, please slow down.' }, 429, {
+        'Retry-After': String(Math.ceil(RATE_WINDOW_MS / 1000)),
+      });
+    }
+
     if (request.method === 'OPTIONS') {
+      const cors = corsHeaders(request, env);
+      if (!cors['Access-Control-Allow-Origin']) {
+        return new Response(null, { status: 204 });
+      }
       return new Response(null, {
         status: 204,
         headers: {
-          'Access-Control-Allow-Origin': corsOrigin(request, env),
+          ...cors,
           'Access-Control-Allow-Methods': 'POST, GET, OPTIONS',
           'Access-Control-Allow-Headers': 'Content-Type',
           'Access-Control-Max-Age': '86400',
@@ -256,6 +370,7 @@ export default {
 
     const configured = Boolean(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET);
     const callbackUri = `${url.origin}/api/oauth`;
+    const requestOrigin = url.origin;
 
     try {
       /* health */
@@ -265,14 +380,19 @@ export default {
 
       /* device flow: start (no secret needed) */
       if (request.method === 'GET' && q.get('action') === 'device_start') {
-        const cors = { 'Access-Control-Allow-Origin': corsOrigin(request, env) };
+        const cors = corsHeaders(request, env);
+        if (request.headers.get('Origin') && !cors['Access-Control-Allow-Origin']) {
+          return json({ error: 'Origin not allowed' }, 403);
+        }
         const clientId = q.get('client_id') || env.GITHUB_CLIENT_ID || '';
         if (!clientId) return json({ error: 'client_id is required' }, 400, cors);
         if (!clientIdAllowed(clientId, env)) {
           return json({ error: 'This broker only serves the configured GITHUB_CLIENT_ID' }, 403, cors);
         }
+        const scope = scopeAllowed(env, q.get('scope'));
+        if (!scope) return json({ error: 'Requested scope is not allowed' }, 400, cors);
         try {
-          return json(await deviceStart(clientId, q.get('scope') || 'repo'), 200, cors);
+          return json(await deviceStart(clientId, scope), 200, cors);
         } catch (e) {
           return json({ error: deviceErrorHint(e.message) }, 400, cors);
         }
@@ -283,60 +403,69 @@ export default {
         if (!configured) return json({ error: 'Worker is missing GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET' }, 500);
 
         const clientId = q.get('client_id') || env.GITHUB_CLIENT_ID;
-        const origin = (q.get('origin') || '').replace(/\/+$/, '');
+        if (!clientIdAllowed(clientId, env)) {
+          return json({ error: 'This broker only serves the configured GITHUB_CLIENT_ID' }, 403);
+        }
+        const origin = normalizeOrigin(q.get('origin') || '');
         const nonce = q.get('nonce') || '';
         if (!origin || !nonce) return json({ error: 'origin and nonce are required' }, 400);
 
-        const allow = allowedOrigins(env);
-        if (allow !== '*' && !allow.includes(origin)) {
-          return json({ error: `Origin ${origin} is not in ALLOWED_ORIGINS` }, 403);
+        const requestHeaderOrigin = request.headers.get('Origin');
+        if (requestHeaderOrigin && normalizeOrigin(requestHeaderOrigin) !== origin) {
+          return json({ error: 'Origin does not match the request' }, 403);
         }
+        if (!originAllowed(env, origin, requestOrigin)) {
+          return json({ error: `Origin ${origin} is not allowed` }, 403);
+        }
+        const scope = scopeAllowed(env, q.get('scope'));
+        if (!scope) return json({ error: 'Requested scope is not allowed' }, 400);
 
         const state = await makeState({ origin, nonce }, env.GITHUB_CLIENT_SECRET);
         const target = `${GH_AUTHORIZE}?client_id=${enc(clientId)}` +
           `&redirect_uri=${enc(callbackUri)}` +
-          `&scope=${enc(q.get('scope') || 'repo')}` +
+          `&scope=${enc(scope)}` +
           `&state=${enc(state)}`;
         return Response.redirect(target, 302);
       }
 
       /* callback */
       if (request.method === 'GET' && q.get('code')) {
-        const html = (body) => new Response(body, {
-          status: 200,
-          headers: {
-            'Content-Type': 'text/html; charset=utf-8',
-            'Cache-Control': 'no-store',
-            'Referrer-Policy': 'no-referrer',
-            'X-Content-Type-Options': 'nosniff',
-          },
-        });
-
+        if (!configured) return json({ error: 'Worker is not configured' }, 500);
+        const rawState = q.get('state');
         let state;
         try {
-          state = await readState(q.get('state'), env.GITHUB_CLIENT_SECRET);
+          state = await readState(rawState, env.GITHUB_CLIENT_SECRET);
         } catch (e) {
-          return new Response(handoffHtml({ error: e.message }), {
-            status: 400,
-            headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
-          });
+          return handoffResponse(400, { error: e.message }, env);
         }
-
+        if (!consumeState(rawState)) {
+          return handoffResponse(400, { error: 'This sign-in link was already used, please retry' }, env);
+        }
+        const origin = normalizeOrigin(state.o);
+        if (!originAllowed(env, origin, requestOrigin)) {
+          return handoffResponse(403, { error: 'Origin is not allowed' }, env);
+        }
         if (q.get('error')) {
-          return html(handoffHtml({ error: q.get('error_description') || q.get('error'), nonce: state.n, origin: state.o }));
+          return handoffResponse(200, {
+            error: q.get('error_description') || q.get('error'),
+            nonce: state.n,
+            origin,
+          }, env);
         }
-
         try {
           const data = await exchangeCode(q.get('code'), callbackUri, env);
-          return html(handoffHtml({ token: data.access_token, nonce: state.n, origin: state.o }));
+          return handoffResponse(200, { token: data.access_token, nonce: state.n, origin }, env);
         } catch (e) {
-          return html(handoffHtml({ error: e.message, nonce: state.n, origin: state.o }));
+          return handoffResponse(200, { error: e.message, nonce: state.n, origin }, env);
         }
       }
 
       /* JSON endpoints for native / browser clients */
       if (request.method === 'POST') {
-        const cors = { 'Access-Control-Allow-Origin': corsOrigin(request, env) };
+        const cors = corsHeaders(request, env);
+        if (request.headers.get('Origin') && !cors['Access-Control-Allow-Origin']) {
+          return json({ error: 'Origin not allowed' }, 403);
+        }
         const body = await request.json().catch(() => ({}));
 
         if (body.device_code) {
@@ -351,7 +480,7 @@ export default {
         if (!configured) return json({ error: 'Worker is not configured' }, 500, cors);
         const code = body.code || q.get('code');
         if (!code) return json({ error: 'code or device_code is required' }, 400, cors);
-        const data = await exchangeCode(code, body.redirect_uri || callbackUri, env);
+        const data = await exchangeCode(code, callbackUri, env);
         return json({
           access_token: data.access_token,
           token_type: data.token_type,
