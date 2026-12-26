@@ -146,7 +146,6 @@ def main():
             '        <item name="android:windowBackground">@drawable/launch_background</item>\n'
             f'        <item name="android:windowSplashScreenBackground">@color/reve_launch_background</item>\n'
             '        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>\n'
-            '        <item name="android:postSplashScreenTheme">@style/NormalTheme</item>\n'
             "    </style>\n"
             f'    <style name="NormalTheme" parent="{parent}">\n'
             '        <item name="android:windowBackground">?android:colorBackground</item>\n'
