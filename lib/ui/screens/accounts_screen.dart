@@ -308,7 +308,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
     var busy = false;
     var status = 'Waiting for authorization… this closes automatically.';
     Timer? timer;
-    late StateSetter setDialogState;
+    late StateSetter refreshDialog;
     late BuildContext dialogContext;
 
     Future<void> poll() async {
@@ -347,7 +347,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
         } else {
           status = 'Waiting for authorization… this closes automatically.';
         }
-        if (!cancelled && dialogContext.mounted) setDialogState(() {});
+        if (!cancelled && dialogContext.mounted) refreshDialog(() {});
       } catch (e) {
         cancelled = true;
         timer?.cancel();
@@ -377,7 +377,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
         dialogContext = context;
         return StatefulBuilder(
           builder: (context, setDialogState) {
-            setDialogState = setDialogState;
+            refreshDialog = setDialogState;
             if (timer == null && !cancelled && !busy) {
               timer = Timer(Duration(seconds: interval), poll);
             }
