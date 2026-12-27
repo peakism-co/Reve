@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Peakism
 // SPDX-License-Identifier: GPL-3.0-only
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
@@ -83,6 +84,16 @@ class ReveProvider with ChangeNotifier {
   Map<String, Map<String, dynamic>> _diskCache = {};
   List<GithubFileItem> _offlineItems = [];
   DateTime? _offlineAt;
+  bool _offline = false;
+  DateTime? _lastSyncedAt;
+  int _remoteChangeCount = 0;
+
+  /// Small files waiting to be uploaded; saved to Hive so they survive a
+  /// restart or a dropped connection.
+  final List<QueuedUpload> _uploadQueue = [];
+  bool _drainingQueue = false;
+  Timer? _queueRetryTimer;
+  StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
 
   bool _isLoading = false;
   bool _isUploading = false;
@@ -129,6 +140,29 @@ class ReveProvider with ChangeNotifier {
   /// folder can still be viewed offline.
   List<GithubFileItem> get offlineItems => _offlineItems;
   DateTime? get offlineAt => _offlineAt;
+  bool get isOffline => _offline;
+  DateTime? get lastSyncedAt => _lastSyncedAt;
+  /// "updated just now" / "updated 5 min ago" style age of the last sync.
+  String get lastSyncedLabel {
+    final at = _lastSyncedAt;
+    if (at == null) return '';
+    final diff = DateTime.now().difference(at);
+    if (diff.inSeconds < 60) return 'updated just now';
+    if (diff.inMinutes < 60) return 'updated ${diff.inMinutes} min ago';
+    if (diff.inHours < 24) return 'updated ${diff.inHours} h ago';
+    return 'updated ${diff.inDays} d ago';
+  }
+  /// Number of files that changed on GitHub in the last refresh.
+  int get remoteChangeCount => _remoteChangeCount;
+  void dismissRemoteChanges() {
+    if (_remoteChangeCount == 0) return;
+    _remoteChangeCount = 0;
+    notifyListeners();
+  }
+  List<QueuedUpload> get pendingUploads => List.unmodifiable(_uploadQueue);
+  bool get drainingQueue => _drainingQueue;
+  String? get queueError =>
+      _firstOrNull(_uploadQueue, (q) => q.error != null)?.error;
   /// "just now" / "5 min ago" style age of [offlineAt], empty when none.
   String get offlineSince {
     if (_offlineAt == null) return '';
@@ -263,6 +297,22 @@ class ReveProvider with ChangeNotifier {
           if (disk.get(key) is Map)
             key.toString(): Map<String, dynamic>.from(disk.get(key) as Map),
       };
+      try {
+        final qbox = await Hive.openBox('reve_upload_queue');
+        final savedQueue = qbox.get('items');
+        if (savedQueue is List) {
+          _uploadQueue
+            ..clear()
+            ..addAll(savedQueue
+                .whereType<Map>()
+                .map((e) => QueuedUpload.fromJson(Map<String, dynamic>.from(e))));
+        }
+      } catch (_) {
+        // A corrupt queue must not stop the app from starting.
+      }
+      _connectivitySub ??= Connectivity().onConnectivityChanged.listen((_) {
+        if (_uploadQueue.isNotEmpty && !_drainingQueue) _drainQueue();
+      });
       final cachedRepos = box.get(_reposKey);
       if (cachedRepos is List) {
         _repositories = cachedRepos
@@ -332,6 +382,7 @@ class ReveProvider with ChangeNotifier {
       } else if (_autoBackup) {
         runAutoBackup();
       }
+      if (_uploadQueue.isNotEmpty) unawaited(_drainQueue());
       final updatesAt = _tryParseDate(box.get('updates_at'));
       if (updatesAt == null ||
           DateTime.now().difference(updatesAt) > const Duration(minutes: 30)) {
@@ -826,10 +877,11 @@ class ReveProvider with ChangeNotifier {
     final key = _listingKey;
     final cached = _listingCache[key];
 
-    _isLoading = cached == null;
-    _errorMessage = null;
-    if (cached != null) _files = cached;
-    notifyListeners();
+          _isLoading = cached == null;
+      _errorMessage = null;
+      _offline = false;
+      if (cached != null) _files = cached;
+      notifyListeners();
 
     try {
       final items = await GithubService.getContents(
@@ -911,13 +963,33 @@ class ReveProvider with ChangeNotifier {
       final changed = cached == null ||
           cached.length != items.length ||
           !List.generate(items.length, (i) => cached[i].sha == items[i].sha).every((same) => same);
+      if (cached != null) {
+        final before = {for (final f in cached) f.path: f};
+        final after = {for (final f in items) f.path: f};
+        var delta = 0;
+        for (final entry in after.entries) {
+          final old = before[entry.key];
+          if (old == null ||
+              old.sha != entry.value.sha ||
+              old.size != entry.value.size) {
+            delta++;
+          }
+        }
+        for (final path in before.keys) {
+          if (!after.containsKey(path)) delta++;
+        }
+        _remoteChangeCount = delta;
+      }
       _listingCache[key] = items;
       _saveDiskCache(key, items);
+      _lastSyncedAt = DateTime.now();
+      _offline = false;
       if (changed) _files = items;
       _offlineItems = [];
       _offlineAt = null;
     } catch (e) {
       _errorMessage = e.toString();
+      _offline = true;
       // Live data is gone, but show the last saved listing rather than an
       // empty folder.
       _offlineItems = _diskItems(key);
@@ -947,6 +1019,7 @@ class ReveProvider with ChangeNotifier {
     final entry = _diskCache[key];
     if (entry == null) return const [];
     _offlineAt = _tryParseDate(entry['at']);
+    _lastSyncedAt = _offlineAt;
     final items = entry['items'];
     if (items is! List) return const [];
     try {
@@ -1384,6 +1457,152 @@ class ReveProvider with ChangeNotifier {
     }
   }
 
+  /// Repository+branch a queued upload belongs to. The queue only drains
+  /// while that same repo is selected, so a switch can never send a file to
+  /// the wrong repository.
+  String get _queueRepoKey => '$owner/$repoName/${_selectedBranch ?? ''}';
+
+  Future<void> _saveUploadQueue() async {
+    try {
+      final box = await Hive.openBox('reve_upload_queue');
+      await box.put('items', _uploadQueue.map((q) => q.toJson()).toList());
+    } catch (_) {
+      // The in-memory queue still works for this session.
+    }
+  }
+
+  /// Saves small files to the persistent upload queue, then tries to send
+  /// them right away. Anything that cannot go now stays queued and retries
+  /// with backoff (and as soon as the connection comes back).
+  Future<CommitBatchOutcome> enqueueUploads(List<BatchedFile> files) async {
+    if (files.isEmpty) return const CommitBatchOutcome();
+    if (_activeAccount == null || _selectedRepo == null) {
+      return CommitBatchOutcome(
+        failed: files.map((f) => f.name).toList(),
+        error: 'Connect an account and pick a repository first.',
+      );
+    }
+    final repoKey = _queueRepoKey;
+    final namesById = <String, String>{};
+    final pathsById = <String, String>{};
+    final stamp = DateTime.now().microsecondsSinceEpoch;
+    for (var i = 0; i < files.length; i++) {
+      final f = files[i];
+      final id = '$stamp-$i-${f.name.hashCode}';
+      final target = f.path ?? _targetPathFor(f.name);
+      namesById[id] = f.name;
+      pathsById[id] = target;
+      _uploadQueue.add(QueuedUpload(
+        id: id,
+        name: f.name,
+        targetPath: target,
+        bytes: f.bytes,
+        repoKey: repoKey,
+        addedAt: DateTime.now(),
+      ));
+    }
+    await _saveUploadQueue();
+    notifyListeners();
+    await _drainQueue();
+
+    final stillQueued = {for (final q in _uploadQueue) q.id: q};
+    final uploaded = <String>[];
+    final failed = <String>[];
+    String? error;
+    for (final id in namesById.keys) {
+      final q = stillQueued[id];
+      if (q == null) {
+        uploaded.add(pathsById[id] ?? namesById[id]!);
+      } else {
+        failed.add(namesById[id]!);
+        error ??= q.error;
+      }
+    }
+    return CommitBatchOutcome(
+      uploaded: uploaded,
+      failed: failed,
+      error: error ?? (failed.isEmpty ? null : 'Upload did not finish'),
+    );
+  }
+
+  Future<void> _drainQueue() async {
+    if (_drainingQueue || _uploadQueue.isEmpty) return;
+    if (_activeAccount == null || _selectedRepo == null) return;
+    final ready = _uploadQueue.where((q) => q.repoKey == _queueRepoKey).toList();
+    if (ready.isEmpty) return;
+    _drainingQueue = true;
+    _queueRetryTimer?.cancel();
+    _queueRetryTimer = null;
+    notifyListeners();
+    var failed = false;
+    try {
+      final outcome = await commitBatch([
+        for (final q in ready)
+          BatchedFile(name: q.name, bytes: q.bytes, path: q.targetPath),
+      ]);
+      final done = <String>{for (final p in outcome.uploaded) p};
+      if (done.isNotEmpty) {
+        _uploadQueue.removeWhere((q) =>
+            ready.any((r) => r.id == q.id) && done.contains(q.targetPath));
+        await _saveUploadQueue();
+      }
+      if (outcome.failed.isNotEmpty) {
+        failed = true;
+        for (final q in ready) {
+          q.attempts++;
+          q.error = outcome.error ?? 'Upload did not finish';
+        }
+        await _saveUploadQueue();
+      }
+    } catch (e) {
+      failed = true;
+      for (final q in ready) {
+        q.attempts++;
+        q.error = e.toString();
+      }
+      await _saveUploadQueue();
+    } finally {
+      _drainingQueue = false;
+      notifyListeners();
+    }
+    if (failed && _uploadQueue.isNotEmpty) _scheduleQueueRetry();
+  }
+
+  void _scheduleQueueRetry() {
+    _queueRetryTimer?.cancel();
+    _queueRetryTimer = null;
+    var attempts = 0;
+    for (final q in _uploadQueue) {
+      if (q.attempts > attempts) attempts = q.attempts;
+    }
+    // Five automatic tries, then wait for a manual retry or a new network.
+    if (attempts > 5) return;
+    final seconds = 1 << (attempts < 1 ? 0 : attempts - 1);
+    _queueRetryTimer = Timer(Duration(seconds: seconds.clamp(1, 30)), () {
+      _queueRetryTimer = null;
+      _drainQueue();
+    });
+  }
+
+  /// Manual retry for failed queued uploads (the Retry button / Transfers).
+  Future<void> retryQueuedUploads() async {
+    for (final q in _uploadQueue) {
+      q.attempts = 0;
+      q.error = null;
+    }
+    _queueRetryTimer?.cancel();
+    _queueRetryTimer = null;
+    await _saveUploadQueue();
+    notifyListeners();
+    await _drainQueue();
+  }
+
+  Future<void> removeQueuedUpload(String id) async {
+    _uploadQueue.removeWhere((q) => q.id == id);
+    await _saveUploadQueue();
+    notifyListeners();
+  }
+
   /// Uploads many small files in one git commit, no Contents API involved.
   Future<CommitBatchOutcome> commitBatch(
     List<BatchedFile> files, {
@@ -1416,7 +1635,7 @@ class ReveProvider with ChangeNotifier {
     _startProgress('Uploading ${files.length} files…');
     try {
       final total = files.fold(0, (sum, f) => sum + f.bytes.lengthInBytes);
-      final paths = files.map((f) => pathFor(f.name)).toList();
+      final paths = files.map((f) => f.path ?? pathFor(f.name)).toList();
       final treeEntries = <String, String>{};
       var sent = 0;
       for (var i = 0; i < files.length; i++) {
@@ -2037,6 +2256,46 @@ class ReveProvider with ChangeNotifier {
   Map<String, String> headersFor(GithubFileItem item) =>
       item.isAsset ? const {} : authHeaders;
 
+  String _fileCacheKey(GithubFileItem item) =>
+      '$owner/$repoName/${item.sha.isNotEmpty ? item.sha : item.path}';
+
+  /// Keeps a small copy of a file opened before, so it can still be read
+  /// offline. Vault files stay encrypted and are never cached decrypted.
+  Future<void> _rememberBytes(GithubFileItem item, Uint8List bytes) async {
+    if (item.path.startsWith('$vaultPrefix/')) return;
+    if (bytes.lengthInBytes > 6 * 1024 * 1024) return;
+    try {
+      final box = await Hive.openBox('reve_file_cache');
+      await box.put(_fileCacheKey(item), {
+        'bytes': bytes,
+        'at': DateTime.now().toIso8601String(),
+      });
+    } catch (_) {
+      // Caching is a nicety; never fail a read over it.
+    }
+  }
+
+  Future<Uint8List?> _savedBytes(GithubFileItem item) async {
+    if (item.path.startsWith('$vaultPrefix/')) return null;
+    try {
+      final box = await Hive.openBox('reve_file_cache');
+      final entry = box.get(_fileCacheKey(item));
+      if (entry is! Map) return null;
+      final raw = entry['bytes'];
+      if (raw is Uint8List) return raw;
+      if (raw is List) return Uint8List.fromList(raw.cast<int>());
+    } catch (_) {
+      // A missing or broken cache entry is the same as no entry.
+    }
+    return null;
+  }
+
+  Future<Uint8List> _finishRead(GithubFileItem item, Uint8List bytes) async {
+    if (item.path.startsWith('$vaultPrefix/')) return vault.decryptBytes(bytes);
+    await _rememberBytes(item, bytes);
+    return bytes;
+  }
+
   /// Bytes of [item] with the shared progress bar attached. Used by both the
   /// preview (render what was read) and Download (save what was read).
   Future<Uint8List> readBytes(
@@ -2050,32 +2309,14 @@ class ReveProvider with ChangeNotifier {
     final verb = label ?? 'Loading ${item.name}';
     if (report) _startProgress('$verb…');
     try {
-      if (item.isAsset) {
-        final url = await GithubService.signedAssetUrl(
-          token: _activeAccount!.token,
-          owner: owner,
-          repo: repoName,
-          assetId: item.assetId!,
-        );
-        final bytes = await GithubService.fetchAssetBytes(
-          url: url,
-          onProgress: (fraction, loaded) {
-            if (!report) return;
-            _progressLabel = fraction == null
-                ? '$verb · ${formatBytes(loaded)}'
-                : '$verb · ${(fraction * 100).round()}%';
-            _reportProgress(fraction);
-          },
-        );
-        return item.path.startsWith('$vaultPrefix/')
-            ? vault.decryptBytes(bytes)
-            : bytes;
-      }
-      // Public files come straight from raw.githubusercontent.com: one CDN
-      // request instead of the Contents API plus a base64 git blob.
-      if (_selectedRepo?['private'] == false) {
-        final url = downloadUrlFor(item);
-        if (url != null) {
+      try {
+        if (item.isAsset) {
+          final url = await GithubService.signedAssetUrl(
+            token: _activeAccount!.token,
+            owner: owner,
+            repo: repoName,
+            assetId: item.assetId!,
+          );
           final bytes = await GithubService.fetchAssetBytes(
             url: url,
             onProgress: (fraction, loaded) {
@@ -2086,29 +2327,52 @@ class ReveProvider with ChangeNotifier {
               _reportProgress(fraction);
             },
           );
-          return item.path.startsWith('$vaultPrefix/')
-              ? vault.decryptBytes(bytes)
-              : bytes;
+          return _finishRead(item, bytes);
         }
+        // Public files come straight from raw.githubusercontent.com: one CDN
+        // request instead of the Contents API plus a base64 git blob. Some
+        // networks block that host, so a failure falls back to the API below.
+        if (_selectedRepo?['private'] == false) {
+          final url = downloadUrlFor(item);
+          if (url != null) {
+            try {
+              final bytes = await GithubService.fetchAssetBytes(
+                url: url,
+                onProgress: (fraction, loaded) {
+                  if (!report) return;
+                  _progressLabel = fraction == null
+                      ? '$verb · ${formatBytes(loaded)}'
+                      : '$verb · ${(fraction * 100).round()}%';
+                  _reportProgress(fraction);
+                },
+              );
+              return _finishRead(item, bytes);
+            } catch (_) {
+              // Fall through to the authenticated Contents/blob API.
+            }
+          }
+        }
+        final bytes = await GithubService.fetchBytes(
+          token: _activeAccount!.token,
+          owner: owner,
+          repo: repoName,
+          path: item.path,
+          branch: _selectedBranch,
+          sha: item.sha,
+          onProgress: (fraction, loaded) {
+            if (!report) return;
+            _progressLabel = fraction == null
+                ? '$verb · ${formatBytes(loaded)}'
+                : '$verb · ${(fraction * 100).round()}%';
+            _reportProgress(fraction);
+          },
+        );
+        return _finishRead(item, bytes);
+      } catch (_) {
+        final saved = await _savedBytes(item);
+        if (saved != null) return saved;
+        rethrow;
       }
-      final bytes = await GithubService.fetchBytes(
-        token: _activeAccount!.token,
-        owner: owner,
-        repo: repoName,
-        path: item.path,
-        branch: _selectedBranch,
-        sha: item.sha,
-        onProgress: (fraction, loaded) {
-          if (!report) return;
-          _progressLabel = fraction == null
-              ? '$verb · ${formatBytes(loaded)}'
-              : '$verb · ${(fraction * 100).round()}%';
-          _reportProgress(fraction);
-        },
-      );
-      return item.path.startsWith('$vaultPrefix/')
-          ? vault.decryptBytes(bytes)
-          : bytes;
     } finally {
       if (report) _endProgress();
     }
@@ -2123,12 +2387,60 @@ class UploadResult {
   const UploadResult(this.ok, this.message, {this.path});
 }
 
-/// One file picked for the batched upload path.
+/// One file picked for the batched upload path. [path] is set when the
+/// destination was decided earlier (queued uploads keep their target).
 class BatchedFile {
   final String name;
   final Uint8List bytes;
+  final String? path;
 
-  const BatchedFile({required this.name, required this.bytes});
+  const BatchedFile({required this.name, required this.bytes, this.path});
+}
+
+/// One small file saved in the persistent upload queue.
+class QueuedUpload {
+  QueuedUpload({
+    required this.id,
+    required this.name,
+    required this.targetPath,
+    required this.bytes,
+    required this.repoKey,
+    required this.addedAt,
+    this.attempts = 0,
+    this.error,
+  });
+
+  final String id;
+  final String name;
+  final String targetPath;
+  final Uint8List bytes;
+  final String repoKey;
+  final DateTime addedAt;
+  int attempts;
+  String? error;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'targetPath': targetPath,
+        'bytes': base64Encode(bytes),
+        'repoKey': repoKey,
+        'addedAt': addedAt.toIso8601String(),
+        'attempts': attempts,
+        'error': error,
+      };
+
+  factory QueuedUpload.fromJson(Map<String, dynamic> json) => QueuedUpload(
+        id: json['id'] as String? ?? '',
+        name: json['name'] as String? ?? 'file',
+        targetPath: json['targetPath'] as String? ?? '',
+        bytes: base64Decode(json['bytes'] as String? ?? ''),
+        repoKey: json['repoKey'] as String? ?? '',
+        addedAt:
+            DateTime.tryParse(json['addedAt'] as String? ?? '') ?? DateTime.now(),
+        attempts: (json['attempts'] as num?)?.toInt() ?? 0,
+        error: json['error'] as String?,
+      );
 }
 
 /// The outcome of one [ReveProvider.commitBatch]: [uploaded] are the

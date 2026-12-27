@@ -316,6 +316,7 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
                   ),
                 _breadcrumbs(provider, cs),
                 if (_searching) _searchRow(provider, cs),
+                _syncBar(provider, cs),
                 _transferBar(provider, cs),
                 Expanded(child: _fileArea(provider, cs)),
               ],
@@ -699,6 +700,73 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
     );
   }
 
+  /// Thin row under the breadcrumbs that says how fresh the folder is, warns
+  /// when the view is offline, and shows when GitHub sent new changes.
+  Widget _syncBar(ReveProvider provider, ColorScheme cs) {
+    if (provider.selectedRepo == null || provider.isLoading) {
+      return const SizedBox.shrink();
+    }
+    final offline = provider.isOffline;
+    final changes = provider.remoteChangeCount;
+    final updated = provider.lastSyncedLabel;
+    final label = offline
+        ? 'Offline · showing saved list${updated.isEmpty ? '' : ' · $updated'}'
+        : changes > 0
+            ? 'GitHub changed · $changes item${changes == 1 ? '' : 's'} updated'
+            : (updated.isEmpty ? 'Ready' : 'Up to date · $updated');
+    final color = offline
+        ? cs.error
+        : (changes > 0 ? cs.primary : cs.onSurfaceVariant);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 8, 4),
+      child: Row(
+        children: [
+          Icon(
+            offline
+                ? Icons.cloud_off_outlined
+                : (changes > 0
+                    ? Icons.sync_rounded
+                    : Icons.cloud_done_outlined),
+            size: 14,
+            color: color,
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                color: color,
+                fontWeight: changes > 0 ? FontWeight.w600 : FontWeight.w500,
+              ),
+            ),
+          ),
+          if (changes > 0)
+            IconButton(
+              tooltip: 'Dismiss',
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+              icon: Icon(Icons.close_rounded, size: 15, color: cs.onSurfaceVariant),
+              onPressed: provider.dismissRemoteChanges,
+            ),
+          IconButton(
+            tooltip: 'Refresh',
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+            icon: Icon(Icons.refresh_rounded, size: 16, color: cs.onSurfaceVariant),
+            onPressed: () {
+              provider.fetchContents();
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
   /// The listing after the search box, the type chips and the sort order.
   List<GithubFileItem> _visibleFiles(ReveProvider provider) {
     final query = _query.trim().toLowerCase();
@@ -880,6 +948,17 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
         body: 'No connection right now. This is the last saved list of '
             '${provider.currentPath.isEmpty ? 'the root folder' : '/${provider.currentPath}'}'
             '${provider.offlineSince.isEmpty ? '' : ' · ${provider.offlineSince}'}.',
+        action: FilledButton(
+          onPressed: () => provider.fetchContents(),
+          child: const Text('Try again'),
+        ),
+      );
+    }
+    if (provider.files.isEmpty && provider.errorMessage != null) {
+      return _Prompt(
+        icon: Icons.cloud_off_outlined,
+        title: 'Could not load this folder',
+        body: _explain(provider.errorMessage!),
         action: FilledButton(
           onPressed: () => provider.fetchContents(),
           child: const Text('Try again'),
@@ -1415,41 +1494,88 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
       _snack('Pick a repository first');
       return;
     }
-    var work = (await FilePicker.pickFiles()).whereType<PlatformFile>().toList();
-    if (work.isEmpty) return;
-    await _confirmReplacements(provider, work);
+    final picked = (await FilePicker.pickFiles()).whereType<PlatformFile>().toList();
+    if (picked.isEmpty) return;
+    var work = <({PlatformFile file, String name})>[
+      for (final file in picked) (file: file, name: file.name),
+    ];
+    work = await _confirmReplacements(provider, work);
     if (work.isEmpty) return;
     await _uploadFiles(provider, work);
   }
 
-  /// The picker answer can flip [work] to a shorter list; empty means "nothing
-  /// to upload".
-  Future<void> _confirmReplacements(ReveProvider provider, List<PlatformFile> work) async {
-    // If something already sits at the destination, ask once before uploading.
+  /// If a picked file lands on a name that already exists, let the user
+  /// replace it, keep both (rename the new file), or cancel. Returns the
+  /// picks to upload, with renamed names already applied.
+  Future<List<({PlatformFile file, String name})>> _confirmReplacements(
+    ReveProvider provider,
+    List<({PlatformFile file, String name})> work,
+  ) async {
     final existing = await provider.existingPaths();
-    var conflicts = work
-        .map((f) => provider.targetPathFor(f.name))
-        .where(existing.contains)
-        .length;
-    if (conflicts == 0) return;
-    final answer = await showDialog<bool>(
+    final hits = work
+        .where((w) => existing.contains(provider.targetPathFor(w.name)))
+        .toList();
+    if (hits.isEmpty) return work;
+    final listed = hits.take(4).map((w) => w.name).join('\n');
+    final more = hits.length > 4 ? '\n…and ${hits.length - 4} more' : '';
+    final answer = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('Replace ${conflicts} existing file${conflicts == 1 ? '' : 's'}?'),
+        title: Text(
+          '${hits.length} file${hits.length == 1 ? '' : 's'} already exist${hits.length == 1 ? 's' : ''}',
+        ),
         content: Text(
-          '${provider.repoName} already has $conflicts file(s) at these paths. '
-          '"Skip" uploads only the new names.',
+          '${provider.repoName} already has:\n\n$listed$more\n\n'
+          'Keep both renames the new upload (for example “photo (1).jpg”).',
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Skip existing')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Replace')),
+          TextButton(
+            onPressed: () => Navigator.pop(context, 'cancel'),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, 'keep'),
+            child: const Text('Keep both'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, 'replace'),
+            child: const Text('Replace'),
+          ),
         ],
       ),
     );
-    if (answer != true) {
-      work.removeWhere((f) => existing.contains(provider.targetPathFor(f.name)));
-      if (work.isEmpty) _snack('Nothing uploaded');
+    if (answer == null || answer == 'cancel') {
+      _snack('Upload cancelled');
+      return const [];
     }
+    if (answer == 'replace') return work;
+
+    // Keep both: give each clashing file the next free name.
+    final taken = {...existing};
+    final result = <({PlatformFile file, String name})>[];
+    for (final item in work) {
+      var name = item.name;
+      if (taken.contains(provider.targetPathFor(name))) {
+        name = _freeName(
+          name,
+          (candidate) => taken.contains(provider.targetPathFor(candidate)),
+        );
+      }
+      taken.add(provider.targetPathFor(name));
+      result.add((file: item.file, name: name));
+    }
+    return result;
+  }
+
+  String _freeName(String name, bool Function(String) taken) {
+    final dot = name.lastIndexOf('.');
+    final stem = dot > 0 ? name.substring(0, dot) : name;
+    final ext = dot > 0 ? name.substring(dot) : '';
+    for (var i = 1; i < 10000; i++) {
+      final candidate = '$stem ($i)$ext';
+      if (!taken(candidate)) return candidate;
+    }
+    return '$stem (${DateTime.now().millisecondsSinceEpoch})$ext';
   }
 
   /// file_picker reports sizes lazily, and some Android picks (large videos
@@ -1472,9 +1598,10 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
   /// in one request, which is what saves a picker that cannot stream.
   Future<UploadResult> _uploadLarge(
     ReveProvider provider,
-    PlatformFile file,
+    ({PlatformFile file, String name}) pick,
     int length,
   ) async {
+    final file = pick.file;
     Stream<List<int>>? stream;
     Uint8List? bytes;
     try {
@@ -1484,7 +1611,7 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
       bytes = await file.readAsBytes();
     }
     final first = await provider.uploadLargeFile(
-      fileName: file.name,
+      fileName: pick.name,
       length: bytes != null ? bytes.lengthInBytes : length,
       source: stream,
       bytes: bytes,
@@ -1493,7 +1620,7 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
     try {
       final retryBytes = await file.readAsBytes();
       return await provider.uploadLargeFile(
-        fileName: file.name,
+        fileName: pick.name,
         length: retryBytes.lengthInBytes,
         bytes: retryBytes,
       );
@@ -1506,22 +1633,26 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
   /// GitHub needs a Content-Length, so an unknown-size stream cannot be sent.
   Future<Uint8List> _prepare(PlatformFile file) => file.readAsBytes();
 
-  Future<void> _uploadFiles(ReveProvider provider, List<PlatformFile> work) async {
-    final failed = <PlatformFile>[];
+  Future<void> _uploadFiles(
+    ReveProvider provider,
+    List<({PlatformFile file, String name})> work,
+  ) async {
+    final failed = <({PlatformFile file, String name})>[];
     final reasons = <String>[];
     final batch = <BatchedFile>[];
     var large = 0;
 
-    for (final file in work) {
+    for (final pick in work) {
+      final file = pick.file;
       try {
         final length = await _fileLength(file);
         if (length > ReveProvider.maxUploadBytes) {
-          final outcome = await _uploadLarge(provider, file, length);
+          final outcome = await _uploadLarge(provider, pick, length);
           if (outcome.ok) {
             large++;
           } else {
-            failed.add(file);
-            reasons.add('${file.name} — ${_explain(outcome.message)}');
+            failed.add(pick);
+            reasons.add('${pick.name} — ${_explain(outcome.message)}');
           }
           continue;
         }
@@ -1529,31 +1660,33 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
         final bytes = await _prepare(file);
         if (bytes.lengthInBytes > ReveProvider.maxUploadBytes) {
           final outcome = await provider.uploadLargeFile(
-            fileName: file.name,
+            fileName: pick.name,
             length: bytes.lengthInBytes,
             bytes: bytes,
           );
           if (outcome.ok) {
             large++;
           } else {
-            failed.add(file);
-            reasons.add('${file.name} — ${_explain(outcome.message)}');
+            failed.add(pick);
+            reasons.add('${pick.name} — ${_explain(outcome.message)}');
           }
           continue;
         }
-        batch.add(BatchedFile(name: file.name, bytes: bytes));
+        batch.add(BatchedFile(name: pick.name, bytes: bytes));
       } catch (e) {
-        failed.add(file);
-        reasons.add('${file.name} — ${_explain(e)}');
+        failed.add(pick);
+        reasons.add('${pick.name} — ${_explain(e)}');
       }
     }
 
     if (batch.isNotEmpty) {
-      final outcome = await provider.commitBatch(batch);
+      // Small files go through the persistent queue: a dropped connection or
+      // a restart keeps them, and they retry on their own.
+      final outcome = await provider.enqueueUploads(batch);
       large += outcome.uploaded.length;
       if (outcome.failed.isNotEmpty) {
         reasons.addAll(outcome.failed.map(
-          (name) => '$name — ${outcome.error ?? 'the commit was refused'}',
+          (name) => '$name — ${outcome.error ?? 'the upload did not finish'}',
         ));
       }
     }
@@ -1563,7 +1696,10 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
     if (reasons.isNotEmpty) {
       await _showUploadFailures(
         reasons,
-        onRetry: failed.isEmpty ? null : () => _uploadFiles(provider, failed),
+        onRetry: () {
+          provider.retryQueuedUploads();
+          if (failed.isNotEmpty) _uploadFiles(provider, failed);
+        },
       );
     }
   }
@@ -2046,7 +2182,6 @@ class _Welcome extends StatelessWidget {
                 child: Image.asset(
                   'assets/icon-192.png',
                   fit: BoxFit.cover,
-                  color: Colors.white,
                 ),
               ),
             ),
